@@ -1,0 +1,714 @@
+import { useState, useEffect, useRef } from 'react';
+import {
+  MapPin, Search, Utensils, MessageCircle, Star, Clock, PlusCircle,
+  TrendingUp, Navigation, User, Store, LogOut, CheckCircle2, CreditCard, ShieldCheck
+} from 'lucide-react';
+import L from 'leaflet';
+
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001/api';
+
+const DATOS_RESPALDO = [
+  {
+    id: 1,
+    nombre: "Restaurante Tradición Huamanguina",
+    direccion: "Jr. Asamblea 245, Huamanga",
+    whatsapp: "51966111222",
+    horario: "12:00 PM - 3:30 PM",
+    lat: -13.1605,
+    lng: -74.2248,
+    entrada: "Sopa de quinua / Ensalada fresca",
+    fondo: "Arroz con pollo + Papa a la huancaína",
+    precio: 10.00,
+    promocionado: true,
+    actualizado: "Hoy, 11:30 AM"
+  },
+  {
+    id: 2,
+    nombre: "Sabores de San Cristóbal",
+    direccion: "Portal Independencia 64 (Plaza Mayor)",
+    whatsapp: "51966333444",
+    horario: "12:15 PM - 4:00 PM",
+    lat: -13.1635,
+    lng: -74.2230,
+    entrada: "Tequeños con guacamole",
+    fondo: "Trucha frita con papas doradas y ensalada",
+    precio: 14.00,
+    promocionado: true,
+    actualizado: "Hoy, 11:45 AM"
+  },
+  {
+    id: 3,
+    nombre: "Menú Universitario El Buen Gusto",
+    direccion: "Av. Independencia 310 (Cerca a UNSCH)",
+    whatsapp: "51966555666",
+    horario: "11:45 AM - 3:00 PM",
+    lat: -13.1512,
+    lng: -74.2215,
+    entrada: "Sopa de casa",
+    fondo: "Tallarines rojos con presa de pollo",
+    precio: 8.00,
+    promocionado: false,
+    actualizado: "Hoy, 11:10 AM"
+  }
+];
+
+function calcularDistanciaKm(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+            Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Number((R * c).toFixed(2));
+}
+
+export default function App() {
+  const [usuario, setUsuario] = useState(() => {
+    const guardado = localStorage.getItem('menuya_usuario');
+    return guardado ? JSON.parse(guardado) : null;
+  });
+
+  const [modoAuth, setModoAuth] = useState('login');
+  const [nodoSeleccionado, setNodoSeleccionado] = useState('cliente');
+  const [authForm, setAuthForm] = useState({
+    nombre: '',
+    email: '',
+    password: '',
+    metodo_pago: 'Yape',
+    codigo_operacion: ''
+  });
+  const [authError, setAuthError] = useState('');
+
+  const [vista, setVista] = useState('comensal');
+  const [menus, setMenus] = useState(DATOS_RESPALDO);
+  const [ubicacion, setUbicacion] = useState({ lat: -13.1631, lng: -74.2236 });
+  const [busqueda, setBusqueda] = useState('');
+  const [orden, setOrden] = useState('destacados');
+
+  const [formMenu, setFormMenu] = useState({
+    nombre: '', direccion: '', whatsapp: '', horario: '12:00 PM - 3:30 PM',
+    entrada: '', fondo: '', precio: '', promocionado: false
+  });
+
+  const mapRef = useRef(null);
+  const mapInstance = useRef(null);
+  const markersLayer = useRef(null);
+
+  useEffect(() => {
+    if (usuario) {
+      setVista(usuario.rol === 'restaurante' ? 'restaurante' : 'comensal');
+      if (usuario.rol === 'restaurante') {
+        setFormMenu(prev => ({ ...prev, nombre: usuario.nombre }));
+      }
+    }
+  }, [usuario]);
+
+  useEffect(() => {
+    if (!usuario) return;
+    fetch(`${API_BASE}/menus`)
+      .then(res => res.ok ? res.json() : Promise.reject())
+      .then(data => {
+        if (data.length > 0) {
+          setMenus(data.map(m => ({
+            ...m,
+            lat: Number(m.lat),
+            lng: Number(m.lng),
+            precio: Number(m.precio),
+            promocionado: Boolean(m.promocionado),
+            actualizado: 'Actualizado hoy'
+          })));
+        }
+      })
+      .catch(() => console.log('Usando datos locales de respaldo'));
+  }, [usuario]);
+
+  useEffect(() => {
+    if (usuario && vista === 'comensal' && mapRef.current && !mapInstance.current) {
+      mapInstance.current = L.map(mapRef.current).setView([ubicacion.lat, ubicacion.lng], 15);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap'
+      }).addTo(mapInstance.current);
+      markersLayer.current = L.layerGroup().addTo(mapInstance.current);
+    }
+    return () => {
+      if (mapInstance.current) {
+        mapInstance.current.remove();
+        mapInstance.current = null;
+      }
+    };
+  }, [usuario, vista]);
+
+  const menusFiltrados = menus
+    .map(m => ({ ...m, distancia: calcularDistanciaKm(ubicacion.lat, ubicacion.lng, m.lat, m.lng) }))
+    .filter(m =>
+      m.fondo.toLowerCase().includes(busqueda.toLowerCase()) ||
+      m.entrada.toLowerCase().includes(busqueda.toLowerCase()) ||
+      m.nombre.toLowerCase().includes(busqueda.toLowerCase())
+    )
+    .sort((a, b) => {
+      if (orden === 'destacados') return (b.promocionado - a.promocionado) || (a.distancia - b.distancia);
+      if (orden === 'cercania') return a.distancia - b.distancia;
+      return a.precio - b.precio;
+    });
+
+  useEffect(() => {
+    if (!mapInstance.current || !markersLayer.current) return;
+    markersLayer.current.clearLayers();
+    menusFiltrados.forEach(m => {
+      L.marker([m.lat, m.lng])
+        .addTo(markersLayer.current)
+        .bindPopup(`<b>${m.nombre}</b><br>${m.fondo} - <b>S/ ${m.precio.toFixed(2)}</b>`);
+    });
+  }, [menusFiltrados, vista]);
+
+  const handleAuthSubmit = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+
+    if (modoAuth === 'registro') {
+      if (nodoSeleccionado === 'restaurante' && authForm.codigo_operacion.trim().length < 4) {
+        setAuthError('Para habilitar el acceso como Restaurante debes confirmar el pago de S/ 50.00 ingresando tu N° de operación.');
+        return;
+      }
+
+      try {
+        const res = await fetch(`${API_BASE}/registro`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...authForm, rol: nodoSeleccionado })
+        });
+        const data = await res.json();
+        if (!res.ok) return setAuthError(data.error || 'Error al registrar');
+
+        localStorage.setItem('menuya_usuario', JSON.stringify(data.usuario));
+        setUsuario(data.usuario);
+      } catch {
+        const userSimulado = {
+          id: Date.now(),
+          nombre: authForm.nombre,
+          email: authForm.email,
+          rol: nodoSeleccionado,
+          suscripcion_pagada: true,
+          monto_pagado: nodoSeleccionado === 'restaurante' ? 50 : 0
+        };
+        localStorage.setItem('menuya_usuario', JSON.stringify(userSimulado));
+        setUsuario(userSimulado);
+      }
+    } else {
+      try {
+        const res = await fetch(`${API_BASE}/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: authForm.email, password: authForm.password })
+        });
+        const data = await res.json();
+        if (!res.ok) return setAuthError(data.error || 'Credenciales inválidas');
+
+        localStorage.setItem('menuya_usuario', JSON.stringify(data.usuario));
+        setUsuario(data.usuario);
+      } catch {
+        const rolDemo = authForm.email.includes('restaurante') ? 'restaurante' : 'cliente';
+        const userDemo = {
+          id: 1,
+          nombre: rolDemo === 'restaurante' ? 'Restaurante Demo' : 'Cliente Huamanga',
+          email: authForm.email,
+          rol: rolDemo,
+          suscripcion_pagada: true
+        };
+        localStorage.setItem('menuya_usuario', JSON.stringify(userDemo));
+        setUsuario(userDemo);
+      }
+    }
+  };
+
+  const cerrarSesion = () => {
+    localStorage.removeItem('menuya_usuario');
+    setUsuario(null);
+    setAuthForm({ nombre: '', email: '', password: '', metodo_pago: 'Yape', codigo_operacion: '' });
+    setAuthError('');
+  };
+
+  const usarMiGps = () => {
+    if (!navigator.geolocation) return alert('GPS no disponible');
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        const nuevaUbi = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        setUbicacion(nuevaUbi);
+        setOrden('cercania');
+        if (mapInstance.current) mapInstance.current.setView([nuevaUbi.lat, nuevaUbi.lng], 16);
+      },
+      () => alert('Usando ubicación central: Plaza Mayor de Huamanga')
+    );
+  };
+
+  const handlePublicarMenu = async (e) => {
+    e.preventDefault();
+    const nuevoMenu = {
+      id: Date.now(),
+      nombre: formMenu.nombre,
+      direccion: formMenu.direccion,
+      whatsapp: '51' + formMenu.whatsapp.replace(/\D/g, ''),
+      horario: formMenu.horario,
+      lat: -13.1631 + (Math.random() - 0.5) * 0.01,
+      lng: -74.2236 + (Math.random() - 0.5) * 0.01,
+      entrada: formMenu.entrada,
+      fondo: formMenu.fondo,
+      precio: parseFloat(formMenu.precio),
+      promocionado: formMenu.promocionado,
+      actualizado: 'Hace un momento'
+    };
+
+    try {
+      await fetch(`${API_BASE}/menus`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nuevoMenu)
+      });
+    } catch (_) {}
+
+    setMenus([nuevoMenu, ...menus]);
+    setFormMenu({ ...formMenu, entrada: '', fondo: '', precio: '', promocionado: false });
+    setVista('comensal');
+  };
+
+  // ==================== PANTALLA 1: INICIO / REGISTRO CON 2 NODOS ====================
+  if (!usuario) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-orange-50 via-white to-amber-50 flex flex-col justify-center p-4">
+        <div className="max-w-4xl w-full mx-auto grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
+          
+          <div className="space-y-4 p-2">
+            <div className="inline-flex items-center gap-2 bg-orange-100 text-orange-700 px-3 py-1 rounded-full text-xs font-bold">
+              <Utensils className="w-4 h-4" /> Plataforma Local • Huamanga, Ayacucho
+            </div>
+            <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 leading-tight">
+              Encuentra y compara los <span className="text-orange-600">menús del día</span> cerca de ti.
+            </h1>
+            <p className="text-sm text-slate-600">
+              Conectamos a comensales de la zona urbana de Huamanga con restaurantes locales que publican su oferta diaria actualizada.
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+              <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
+                <div className="flex items-center gap-2 font-bold text-slate-800 text-sm mb-1">
+                  <User className="w-4 h-4 text-emerald-600" /> Nodo Comensal
+                </div>
+                <p className="text-xs text-slate-500">Registro e ingreso <strong>100% gratuito</strong>. Consulta precios, mapa y contacto directo.</p>
+              </div>
+              <div className="bg-white p-3.5 rounded-xl border border-amber-300 shadow-sm">
+                <div className="flex items-center gap-2 font-bold text-slate-800 text-sm mb-1">
+                  <Store className="w-4 h-4 text-orange-600" /> Nodo Restaurante
+                </div>
+                <p className="text-xs text-slate-500">Suscripción de <strong>S/ 50.00/mes</strong>. Publica tu menú diario y destaca ofertas.</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white p-6 rounded-2xl shadow-lg border border-slate-200">
+            <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl mb-5 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => { setModoAuth('login'); setAuthError(''); }}
+                className={`py-2 rounded-lg transition ${modoAuth === 'login' ? 'bg-white text-orange-600 shadow' : 'text-slate-600'}`}
+              >
+                Iniciar Sesión
+              </button>
+              <button
+                type="button"
+                onClick={() => { setModoAuth('registro'); setAuthError(''); }}
+                className={`py-2 rounded-lg transition ${modoAuth === 'registro' ? 'bg-white text-orange-600 shadow' : 'text-slate-600'}`}
+              >
+                Crear Cuenta
+              </button>
+            </div>
+
+            {modoAuth === 'registro' && (
+              <div className="mb-4">
+                <label className="block text-xs font-bold text-slate-700 mb-2">Selecciona tu tipo de cuenta (Nodo):</label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => { setNodoSeleccionado('cliente'); setAuthError(''); }}
+                    className={`p-3 rounded-xl border text-left transition ${
+                      nodoSeleccionado === 'cliente'
+                        ? 'border-emerald-600 bg-emerald-50 ring-1 ring-emerald-500'
+                        : 'border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <User className="w-4 h-4 text-emerald-600" />
+                      <span className="text-[10px] font-bold bg-emerald-200 text-emerald-900 px-1.5 py-0.5 rounded">GRATIS</span>
+                    </div>
+                    <div className="text-xs font-bold text-slate-900">Soy Cliente</div>
+                    <div className="text-[11px] text-slate-500">Buscar y comparar menús</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => { setNodoSeleccionado('restaurante'); setAuthError(''); }}
+                    className={`p-3 rounded-xl border text-left transition ${
+                      nodoSeleccionado === 'restaurante'
+                        ? 'border-orange-600 bg-orange-50 ring-1 ring-orange-500'
+                        : 'border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <Store className="w-4 h-4 text-orange-600" />
+                      <span className="text-[10px] font-bold bg-orange-200 text-orange-900 px-1.5 py-0.5 rounded">S/ 50/MES</span>
+                    </div>
+                    <div className="text-xs font-bold text-slate-900">Soy Restaurante</div>
+                    <div className="text-[11px] text-slate-500">Publicar oferta diaria</div>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {authError && (
+              <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg">
+                {authError}
+              </div>
+            )}
+
+            <form onSubmit={handleAuthSubmit} className="space-y-3.5">
+              {modoAuth === 'registro' && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {nodoSeleccionado === 'restaurante' ? 'Nombre del Restaurante *' : 'Tu Nombre Completo *'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder={nodoSeleccionado === 'restaurante' ? 'Ej. El Rincón Huamanguino' : 'Ej. Juan Pérez'}
+                    value={authForm.nombre}
+                    onChange={e => setAuthForm({ ...authForm, nombre: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-orange-500"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Correo Electrónico *</label>
+                <input
+                  type="email"
+                  required
+                  placeholder="correo@ejemplo.com"
+                  value={authForm.email}
+                  onChange={e => setAuthForm({ ...authForm, email: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-orange-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Contraseña *</label>
+                <input
+                  type="password"
+                  required
+                  placeholder="••••••••"
+                  value={authForm.password}
+                  onChange={e => setAuthForm({ ...authForm, password: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-orange-500"
+                />
+              </div>
+
+              {/* MÓDULO DE COBRO PREVIO OBLIGATORIO PARA NODO RESTAURANTE (S/ 50.00) */}
+              {modoAuth === 'registro' && nodoSeleccionado === 'restaurante' && (
+                <div className="p-4 bg-gradient-to-br from-purple-50 via-amber-50 to-orange-50 border border-amber-300 rounded-xl space-y-3 shadow-inner">
+                  <div className="flex items-center justify-between border-b border-amber-200/80 pb-2">
+                    <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                      <CreditCard className="w-4 h-4 text-purple-600" /> Suscripción Mensual
+                    </span>
+                    <span className="bg-orange-600 text-white text-xs font-extrabold px-2.5 py-0.5 rounded-full shadow-sm">
+                      S/ 50.00
+                    </span>
+                  </div>
+
+                  {/* Tarjeta con QR escaneable y datos de Carlos Cancho */}
+                  <div className="bg-white p-3 rounded-xl border border-slate-200 flex flex-col sm:flex-row items-center gap-3.5 shadow-sm">
+                    <div className="p-1.5 bg-white border-2 border-purple-500 rounded-xl shrink-0">
+                      <img
+                        src="/yape-qr.jpeg"
+                        alt="QR Yape Plin Carlos Cancho"
+                        className="w-24 h-24 rounded-lg object-contain"
+                      />
+                    </div>
+
+                    <div className="text-center sm:text-left space-y-1 flex-1">
+                      <div className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider bg-purple-100 text-purple-800 px-2 py-0.5 rounded">
+                        Escanea con Yape o Plin
+                      </div>
+                      <p className="text-xs text-slate-700">
+                        Titular: <strong className="text-slate-900">Carlos Cancho</strong>
+                      </p>
+                      <div className="flex items-center justify-center sm:justify-start gap-2">
+                        <span className="text-sm font-extrabold text-purple-700 tracking-wide">
+                          917 668 184
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText('917668184');
+                            alert('Número 917668184 copiado al portapapeles');
+                          }}
+                          className="text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-0.5 rounded border border-slate-300 transition"
+                        >
+                          Copiar
+                        </button>
+                      </div>
+                      <p className="text-[10px] text-slate-500 leading-tight">
+                        Transfiere <strong>S/ 50.00</strong> e ingresa el código de operación abajo para activar tu cuenta.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Selector de medio y N° de operación */}
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <select
+                      value={authForm.metodo_pago}
+                      onChange={e => setAuthForm({ ...authForm, metodo_pago: e.target.value })}
+                      className="px-2.5 py-2 bg-white border border-amber-300 rounded-lg text-xs font-semibold text-slate-700 focus:outline-none focus:border-orange-500"
+                    >
+                      <option value="Yape">Yape (917668184)</option>
+                      <option value="Plin">Plin (917668184)</option>
+                      <option value="Transferencia">Transferencia Bancaria</option>
+                    </select>
+                    <input
+                      type="text"
+                      required
+                      placeholder="N° Operación (ej. 482910)"
+                      value={authForm.codigo_operacion}
+                      onChange={e => setAuthForm({ ...authForm, codigo_operacion: e.target.value })}
+                      className="px-2.5 py-2 bg-white border border-amber-300 rounded-lg text-xs focus:outline-none focus:border-orange-500"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                className="w-full bg-orange-600 hover:bg-orange-700 text-white font-bold py-2.5 rounded-xl shadow transition text-sm"
+              >
+                {modoAuth === 'login'
+                  ? 'Ingresar a Menú Ya'
+                  : nodoSeleccionado === 'restaurante'
+                    ? 'Confirmar Pago (S/ 50.00) y Registrarme'
+                    : 'Registrarme Gratis e Ingresar'}
+              </button>
+            </form>
+
+            <div className="mt-4 pt-3 border-t border-slate-100 text-[11px] text-slate-400 text-center">
+              Demo rápida: <strong>cliente@menuya.pe</strong> o <strong>restaurante@menuya.pe</strong> (Clave: 123456)
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ==================== PANTALLA 2: APLICACIÓN PRINCIPAL (SEGÚN NODO) ====================
+  const totalLocales = menus.length;
+  const totalPromos = menus.filter(m => m.promocionado).length;
+  const ingresoMensual = (totalLocales * 50) + (totalPromos * 15);
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-800">
+      <header className="bg-orange-600 text-white shadow-md sticky top-0 z-50">
+        <div className="max-w-4xl mx-auto px-4 py-3 flex flex-wrap justify-between items-center gap-2">
+          <div className="flex items-center gap-2">
+            <Utensils className="w-6 h-6" />
+            <div>
+              <h1 className="text-lg font-bold leading-none">Menú Ya</h1>
+              <span className="text-[11px] text-orange-100">
+                Hola, {usuario.nombre} ({usuario.rol === 'restaurante' ? 'Restaurante Suscrito' : 'Comensal'})
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs font-semibold">
+            {usuario.rol === 'restaurante' && (
+              <>
+                <button
+                  onClick={() => setVista('restaurante')}
+                  className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1 ${vista === 'restaurante' ? 'bg-white text-orange-600 shadow' : 'bg-orange-700 hover:bg-orange-800'}`}
+                >
+                  <PlusCircle className="w-3.5 h-3.5" /> Mi Panel
+                </button>
+                <button
+                  onClick={() => setVista('comensal')}
+                  className={`px-3 py-1.5 rounded-lg transition ${vista === 'comensal' ? 'bg-white text-orange-600 shadow' : 'bg-orange-700 hover:bg-orange-800'}`}
+                >
+                  Ver Catálogo
+                </button>
+              </>
+            )}
+
+            <button
+              onClick={cerrarSesion}
+              title="Cerrar sesión"
+              className="bg-slate-900/30 hover:bg-slate-900/50 text-white px-2.5 py-1.5 rounded-lg flex items-center gap-1"
+            >
+              <LogOut className="w-3.5 h-3.5" /> Salir
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-4xl mx-auto p-4">
+        {vista === 'comensal' ? (
+          <div className="space-y-4">
+            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+              <div>
+                <h2 className="font-bold text-slate-900">¿Qué vas a almorzar hoy en Huamanga?</h2>
+                <p className="text-xs text-slate-500">Acceso gratuito para comensales • Compara precios y distancia.</p>
+              </div>
+              <button onClick={usarMiGps} className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium px-3 py-2 rounded-lg flex items-center gap-1.5">
+                <Navigation className="w-3.5 h-3.5" /> Ordenar por mi ubicación
+              </button>
+            </div>
+
+            <div className="bg-white p-2 rounded-xl border border-slate-200 shadow-sm">
+              <div ref={mapRef} className="h-64 w-full rounded-lg z-0" />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="sm:col-span-2 relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={busqueda}
+                  onChange={e => setBusqueda(e.target.value)}
+                  placeholder="Buscar plato o restaurante..."
+                  className="w-full pl-9 pr-3 py-2 bg-white border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-orange-500"
+                />
+              </div>
+              <select
+                value={orden}
+                onChange={e => setOrden(e.target.value)}
+                className="px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm"
+              >
+                <option value="destacados">Destacados primero</option>
+                <option value="cercania">Más cercanos</option>
+                <option value="precio">Menor precio</option>
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {menusFiltrados.map(menu => {
+                const msg = encodeURIComponent(`Hola ${menu.nombre}, vi su menú (${menu.fondo} a S/ ${menu.precio.toFixed(2)}) en Menú Ya. ¿Tienen disponible?`);
+                return (
+                  <div key={menu.id} className={`bg-white rounded-xl p-4 shadow-sm border flex flex-col justify-between ${menu.promocionado ? 'border-amber-400 ring-1 ring-amber-300' : 'border-slate-200'}`}>
+                    <div>
+                      <div className="flex justify-between items-start gap-2 mb-2">
+                        <div>
+                          {menu.promocionado && (
+                            <span className="inline-flex items-center gap-1 bg-amber-100 text-amber-800 text-[10px] font-bold px-2 py-0.5 rounded-full mb-1">
+                              <Star className="w-3 h-3 fill-amber-500 text-amber-500" /> DESTACADO
+                            </span>
+                          )}
+                          <h3 className="font-bold text-slate-900">{menu.nombre}</h3>
+                          <p className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
+                            <MapPin className="w-3 h-3 text-orange-600 shrink-0" /> {menu.direccion} • <strong>{menu.distancia} km</strong>
+                          </p>
+                        </div>
+                        <span className="bg-emerald-100 text-emerald-800 font-extrabold text-sm px-2.5 py-1 rounded-lg shrink-0">
+                          S/ {menu.precio.toFixed(2)}
+                        </span>
+                      </div>
+
+                      <div className="bg-slate-50 p-2.5 rounded-lg text-xs space-y-1 my-2 border border-slate-100">
+                        <p><span className="font-semibold text-slate-600">Entrada:</span> {menu.entrada}</p>
+                        <p><span className="font-semibold text-slate-600">Fondo:</span> <span className="text-slate-900 font-medium">{menu.fondo}</span></p>
+                      </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
+                      <span className="text-[11px] text-slate-400 flex items-center gap-1">
+                        <Clock className="w-3 h-3" /> {menu.actualizado}
+                      </span>
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => {
+                            if (mapInstance.current) mapInstance.current.setView([menu.lat, menu.lng], 17);
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className="text-slate-600 hover:text-orange-600 font-semibold px-2.5 py-1 rounded bg-slate-100"
+                        >
+                          Ver mapa
+                        </button>
+                        <a
+                          href={`https://wa.me/${menu.whatsapp}?text=${msg}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-3 py-1 rounded flex items-center gap-1"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          /* ==================== PANEL EXCLUSIVO NODO RESTAURANTE ==================== */
+          <div className="space-y-5">
+            <div className="bg-emerald-50 border border-emerald-200 p-3.5 rounded-xl flex items-center justify-between text-xs">
+              <div className="flex items-center gap-2 text-emerald-900">
+                <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0" />
+                <span>
+                  <strong>Suscripción Mensual Activa (S/ 50.00 pagados):</strong> Tu local está habilitado para publicar menús diarios en Huamanga.
+                </span>
+              </div>
+              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            </div>
+
+            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+              <h2 className="text-lg font-bold text-slate-900 mb-4">Publicar Menú del Día</h2>
+
+              <form onSubmit={handlePublicarMenu} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <input required placeholder="Nombre del Restaurante *" value={formMenu.nombre} onChange={e => setFormMenu({ ...formMenu, nombre: e.target.value })} className="px-3 py-2 border rounded-lg text-sm" />
+                  <input required placeholder="WhatsApp (ej. 966123456) *" value={formMenu.whatsapp} onChange={e => setFormMenu({ ...formMenu, whatsapp: e.target.value })} className="px-3 py-2 border rounded-lg text-sm" />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <input required placeholder="Dirección en Huamanga *" value={formMenu.direccion} onChange={e => setFormMenu({ ...formMenu, direccion: e.target.value })} className="px-3 py-2 border rounded-lg text-sm" />
+                  <input placeholder="Horario de atención" value={formMenu.horario} onChange={e => setFormMenu({ ...formMenu, horario: e.target.value })} className="px-3 py-2 border rounded-lg text-sm" />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-orange-50 p-3 rounded-lg border border-orange-200">
+                  <input required placeholder="Entrada *" value={formMenu.entrada} onChange={e => setFormMenu({ ...formMenu, entrada: e.target.value })} className="px-3 py-2 border bg-white rounded-lg text-sm" />
+                  <input required placeholder="Plato de Fondo *" value={formMenu.fondo} onChange={e => setFormMenu({ ...formMenu, fondo: e.target.value })} className="px-3 py-2 border bg-white rounded-lg text-sm" />
+                  <input required type="number" step="0.50" placeholder="Precio S/ *" value={formMenu.precio} onChange={e => setFormMenu({ ...formMenu, precio: e.target.value })} className="px-3 py-2 border bg-white rounded-lg text-sm" />
+                </div>
+                <label className="flex items-start gap-3 p-3 bg-amber-50 border border-amber-300 rounded-lg cursor-pointer text-xs">
+                  <input type="checkbox" checked={formMenu.promocionado} onChange={e => setFormMenu({ ...formMenu, promocionado: e.target.checked })} className="mt-0.5 h-4 w-4" />
+                  <span>
+                    <strong className="text-amber-900 block">⭐ Destacar publicación (+ S/ 15.00 por publicación)</strong>
+                    Aparece fijado en los primeros lugares con insignia destacada.
+                  </span>
+                </label>
+                <button type="submit" className="w-full bg-orange-600 hover:bg-orange-700 text-white font-bold py-2.5 rounded-lg shadow">
+                  Publicar Menú Ahora
+                </button>
+              </form>
+            </div>
+
+            <div className="bg-slate-900 text-slate-200 p-4 rounded-xl text-xs flex flex-wrap justify-between items-center gap-4">
+              <div className="flex items-center gap-2">
+                <TrendingUp className="w-5 h-5 text-emerald-400" />
+                <div>
+                  <span className="text-slate-400 block">Proyección SOM (Meta: 15 locales):</span>
+                  <strong className="text-sm text-white">{totalLocales} locales activos • {totalPromos} destacados</strong>
+                </div>
+              </div>
+              <div>
+                <span className="text-slate-400 block">Ingreso Bruto Mensual:</span>
+                <strong className="text-base text-emerald-400">S/ {ingresoMensual.toFixed(2)}</strong>
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
