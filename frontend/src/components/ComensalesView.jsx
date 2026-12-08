@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 
 const ZONAS = [
   'Todas',
@@ -35,6 +35,7 @@ export default function ComensalesView({ menus = [] }) {
   const [presupuestoIdx, setPresupuestoIdx] = useState(0);
   const [soloDisponibles, setSoloDisponibles] = useState(false);
   const [ubicacionUsuario, setUbicacionUsuario] = useState(null);
+  const [eventoInstalacionPWA, setEventoInstalacionPWA] = useState(null);
   const [favoritos, setFavoritos] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem('menuya_favoritos') || '[]');
@@ -49,6 +50,25 @@ export default function ComensalesView({ menus = [] }) {
   const [modalidad, setModalidad] = useState('Para llevar');
   const [direccionEntrega, setDireccionEntrega] = useState('');
   const [metodoPago, setMetodoPago] = useState('Yape');
+
+  // Capturar evento de instalación PWA cuando el cliente entra desde el QR
+  useEffect(() => {
+    const manejarAntesDeInstalar = (e) => {
+      e.preventDefault();
+      setEventoInstalacionPWA(e);
+    };
+    window.addEventListener('beforeinstallprompt', manejarAntesDeInstalar);
+    return () => window.removeEventListener('beforeinstallprompt', manejarAntesDeInstalar);
+  }, []);
+
+  const instalarAppPWA = async () => {
+    if (!eventoInstalacionPWA) return;
+    eventoInstalacionPWA.prompt();
+    const { outcome } = await eventoInstalacionPWA.userChoice;
+    if (outcome === 'accepted') {
+      setEventoInstalacionPWA(null);
+    }
+  };
 
   const solicitarGPS = () => {
     if (!navigator.geolocation) return;
@@ -129,6 +149,23 @@ export default function ComensalesView({ menus = [] }) {
 
   return (
     <div className="space-y-4 pb-12">
+      {/* Banner de Instalación Directa como App (PWA) desde QR en mesas */}
+      {eventoInstalacionPWA && (
+        <div className="bg-slate-900 text-white rounded-2xl p-3.5 flex items-center justify-between gap-3 shadow-md">
+          <div className="text-xs">
+            <p className="font-bold text-amber-400">📲 Instala Menú Ya en tu celular</p>
+            <p className="text-slate-300 text-[11px]">Accede directo a los menús del día y platos especiales de fin de semana.</p>
+          </div>
+          <button
+            type="button"
+            onClick={instalarAppPWA}
+            className="shrink-0 bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow transition"
+          >
+            Instalar App
+          </button>
+        </div>
+      )}
+
       {/* Barra de búsqueda y filtros */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
         <div className="flex flex-col sm:flex-row gap-2">
@@ -198,6 +235,48 @@ export default function ComensalesView({ menus = [] }) {
         </div>
       </div>
 
+      {/* Franja superior: Destacados del día en hora punta */}
+      {menusFiltrados.some((m) => m.promocionado && m.disponible) && (
+        <section className="bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-300 rounded-2xl p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <h3 className="text-xs font-extrabold uppercase tracking-wide text-amber-900">
+              ⭐ Destacados del día • Menú Recomendado
+            </h3>
+            <span className="text-[11px] font-semibold text-orange-700">Hora punta 12:00 m. – 2:00 p. m.</span>
+          </div>
+          <div className="flex gap-3 overflow-x-auto pb-1">
+            {menusFiltrados
+              .filter((m) => m.promocionado && m.disponible)
+              .map((dest) => (
+                <div
+                  key={`dest-${dest.id}`}
+                  className="shrink-0 w-64 bg-white rounded-xl border border-amber-300 p-3 shadow-sm flex flex-col justify-between gap-2"
+                >
+                  <div>
+                    <div className="flex justify-between items-start gap-1">
+                      <span className="font-bold text-xs text-slate-900 line-clamp-1">{dest.nombre}</span>
+                      <span className="text-xs font-extrabold text-orange-600 shrink-0">
+                        S/ {Number(dest.precio).toFixed(2)}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 line-clamp-1 mt-1">{dest.fondo}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuSeleccionado(dest);
+                      setCantidad(1);
+                    }}
+                    className="w-full py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-[11px] font-bold"
+                  >
+                    Pedir rápido por WhatsApp
+                  </button>
+                </div>
+              ))}
+          </div>
+        </section>
+      )}
+
       {/* Listado de Tarjetas */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {menusFiltrados.map((menu) => {
@@ -222,7 +301,7 @@ export default function ComensalesView({ menus = [] }) {
 
                   {Boolean(menu.promocionado) && (
                     <span className="absolute bottom-2 left-2.5 bg-amber-400 text-slate-950 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md">
-                      ⭐ Destacado
+                      ⭐ Recomendado
                     </span>
                   )}
 

@@ -605,8 +605,70 @@ export default function App() {
               <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
             </div>
 
+            {/* CONTROL RÁPIDO DE STOCK EN VIVO (DISPONIBLE / AGOTADO) */}
+            {menus.filter(m => m.nombre === formMenu.nombre).length > 0 && (
+              <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm space-y-2.5">
+                <h3 className="text-sm font-bold text-slate-900">Control en vivo de tus menús publicados</h3>
+                <div className="divide-y divide-slate-100">
+                  {menus.filter(m => m.nombre === formMenu.nombre).map(item => (
+                    <div key={item.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                      <div>
+                        <p className="font-bold text-slate-800">{item.entrada} + {item.fondo}</p>
+                        <p className="text-slate-500">S/ {Number(item.precio).toFixed(2)} • {item.zona || 'Huamanga'}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const nuevoEstado = !item.disponible;
+                          setMenus(prev => prev.map(m => m.id === item.id ? { ...m, disponible: nuevoEstado } : m));
+                          try {
+                            await fetch(`${API_BASE}/menus/${item.id}/estado`, {
+                              method: 'PATCH',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ disponible: nuevoEstado })
+                            });
+                          } catch (_) {}
+                        }}
+                        className={`px-3 py-1.5 rounded-lg font-bold transition ${
+                          item.disponible
+                            ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                            : 'bg-red-100 text-red-700 hover:bg-red-200'
+                        }`}
+                      >
+                        {item.disponible ? '● Disponible (Tocar para agotar)' : '● Agotado (Reactivar)'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* FORMULARIO MODO RÁPIDO 30 SEGUNDOS */}
             <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-              <h2 className="text-lg font-bold text-slate-900 mb-4">Publicar Menú del Día</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <h2 className="text-lg font-bold text-slate-900">Publicar Menú del Día</h2>
+                {menus.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ultimo = menus.find(m => m.nombre === formMenu.nombre) || menus[0];
+                      setFormMenu(prev => ({
+                        ...prev,
+                        direccion: ultimo.direccion || prev.direccion,
+                        whatsapp: String(ultimo.whatsapp || '').replace(/^51/, '') || prev.whatsapp,
+                        zona: ultimo.zona || prev.zona,
+                        entrada: ultimo.entrada || '',
+                        fondo: ultimo.fondo || '',
+                        bebida: ultimo.bebida || '',
+                        precio: ultimo.precio || ''
+                      }));
+                    }}
+                    className="text-xs font-bold bg-orange-100 text-orange-700 hover:bg-orange-200 px-3 py-1.5 rounded-lg transition"
+                  >
+                    ⚡ Repetir menú anterior (1 clic)
+                  </button>
+                )}
+              </div>
 
               <form onSubmit={handlePublicarMenu} className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -633,14 +695,39 @@ export default function App() {
                 <label className="flex items-start gap-3 p-3 bg-amber-50 border border-amber-300 rounded-lg cursor-pointer text-xs">
                   <input type="checkbox" checked={formMenu.promocionado} onChange={e => setFormMenu({ ...formMenu, promocionado: e.target.checked })} className="mt-0.5 h-4 w-4" />
                   <span>
-                    <strong className="text-amber-900 block">⭐ Destacar publicación (+ S/ 15.00 por publicación)</strong>
-                    Aparece fijado en los primeros lugares con insignia destacada.
+                    <strong className="text-amber-900 block">⭐ Destacado del día (+ S/ 15.00 por publicación)</strong>
+                    Aparece fijado en el carrusel superior "Menú Recomendado" durante la hora punta (12:00 m. – 2:00 p. m.).
                   </span>
                 </label>
                 <button type="submit" className="w-full bg-orange-600 hover:bg-orange-700 text-white font-bold py-2.5 rounded-lg shadow">
                   Publicar Menú Ahora
                 </button>
               </form>
+            </div>
+
+            {/* KIT QR PARA MESAS DEL RESTAURANTE (INSTALACIÓN PWA) */}
+            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row items-center gap-4">
+              <img
+                src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent('https://menu-ya-eta.vercel.app')}`}
+                alt="QR Menú Ya para mesas"
+                className="w-28 h-28 rounded-xl border border-slate-200 p-1.5 shrink-0"
+              />
+              <div className="space-y-1.5 text-center sm:text-left">
+                <span className="inline-block bg-purple-100 text-purple-800 text-[10px] font-bold px-2 py-0.5 rounded uppercase">
+                  Kit QR para tus mesas
+                </span>
+                <h3 className="font-bold text-slate-900 text-sm">Fideliza a tus comensales con instalación directa</h3>
+                <p className="text-xs text-slate-600">
+                  Imprime este código QR y colócalo en las mesas de <strong>{formMenu.nombre || 'tu restaurante'}</strong>. Tus clientes podrán instalar <strong>Menú Ya</strong> en su celular con un toque y ver tu menú diario sin esperar carta física.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="mt-1 inline-flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-3 py-1.5 rounded-lg"
+                >
+                  🖨️ Imprimir cartel QR para mesa
+                </button>
+              </div>
             </div>
 
             <div className="bg-slate-900 text-slate-200 p-4 rounded-xl text-xs flex flex-wrap justify-between items-center gap-4">
