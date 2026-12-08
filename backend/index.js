@@ -24,14 +24,13 @@ app.post('/api/registro', async (req, res) => {
     return res.status(400).json({ error: 'Completa todos los campos obligatorios.' });
   }
 
-  // Validación del modelo de negocio Free + Suscripción Restaurante (S/ 50)
   let suscripcionPagada = true;
   let montoPagado = 0.00;
 
   if (rol === 'restaurante') {
     if (!metodo_pago || !codigo_operacion || codigo_operacion.trim().length < 4) {
       return res.status(402).json({
-        error: 'Para ingresar como Restaurante debes completar el pago de suscripción mensual (S/ 50.00) e ingresar tu código de operación.'
+        error: 'Para ingresar como Restaurante debes completar el pago de suscripción mensual (S/ 50.00).'
       });
     }
     montoPagado = 50.00;
@@ -88,17 +87,32 @@ app.post('/api/login', async (req, res) => {
 
 // ==================== MENÚS Y RESTAURANTES ====================
 
+// Obtener menús para comensales (ordenados por disponibilidad, promocionados y actualización)
 app.get('/api/menus', async (req, res) => {
   try {
     const [rows] = await pool.query(`
-      SELECT m.id, r.nombre, r.direccion, r.telefono_whatsapp AS whatsapp, 
-             r.horario_atencion AS horario, r.latitud AS lat, r.longitud AS lng,
-             m.entrada, m.plato_fondo AS fondo, m.precio, 
-             m.es_promocionado AS promocionado
+      SELECT 
+        m.id,
+        r.nombre,
+        r.direccion,
+        r.telefono_whatsapp AS whatsapp,
+        r.horario_atencion AS horario,
+        r.latitud AS lat,
+        r.longitud AS lng,
+        r.zona,
+        r.acepta_delivery,
+        r.metodos_pago,
+        r.imagen_url,
+        m.entrada,
+        m.plato_fondo AS fondo,
+        m.bebida,
+        m.precio,
+        m.disponible,
+        m.es_promocionado AS promocionado
       FROM menus_diarios m
       JOIN restaurantes r ON m.restaurante_id = r.id
-      WHERE m.disponible = TRUE AND r.suscripcion_activa = TRUE
-      ORDER BY m.es_promocionado DESC, m.actualizado_en DESC
+      WHERE r.suscripcion_activa = TRUE
+      ORDER BY m.disponible DESC, m.es_promocionado DESC, m.actualizado_en DESC
     `);
     res.json(rows);
   } catch (error) {
@@ -106,18 +120,64 @@ app.get('/api/menus', async (req, res) => {
   }
 });
 
+// Publicar nuevo menú (compatible con el formulario actual y los nuevos campos)
 app.post('/api/menus', async (req, res) => {
-  const { nombre, direccion, whatsapp, horario, lat, lng, entrada, fondo, precio, promocionado } = req.body;
+  const {
+    nombre,
+    direccion,
+    whatsapp,
+    horario,
+    lat,
+    lng,
+    zona,
+    acepta_delivery,
+    metodos_pago,
+    imagen_url,
+    entrada,
+    fondo,
+    bebida,
+    precio,
+    promocionado
+  } = req.body;
+
   try {
     const [restResult] = await pool.query(
-      'INSERT INTO restaurantes (nombre, direccion, telefono_whatsapp, horario_atencion, latitud, longitud) VALUES (?, ?, ?, ?, ?, ?)',
-      [nombre, direccion, whatsapp, horario || '12:00 PM - 3:30 PM', lat, lng]
+      `INSERT INTO restaurantes 
+       (nombre, direccion, telefono_whatsapp, horario_atencion, latitud, longitud, zona, acepta_delivery, metodos_pago, imagen_url) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        nombre,
+        direccion,
+        whatsapp,
+        horario || '12:00 PM - 3:30 PM',
+        lat || null,
+        lng || null,
+        zona || 'UNSCH / Ciudad Univ.',
+        acepta_delivery !== undefined ? (acepta_delivery ? 1 : 0) : 1,
+        metodos_pago || 'Yape / Plin / Efectivo',
+        imagen_url || null
+      ]
     );
+
     const [menuResult] = await pool.query(
-      'INSERT INTO menus_diarios (restaurante_id, entrada, plato_fondo, precio, es_promocionado) VALUES (?, ?, ?, ?, ?)',
-      [restResult.insertId, entrada, fondo, precio, promocionado ? 1 : 0]
+      `INSERT INTO menus_diarios (restaurante_id, entrada, plato_fondo, bebida, precio, disponible, es_promocionado) 
+       VALUES (?, ?, ?, ?, ?, 1, ?)`,
+      [restResult.insertId, entrada, fondo, bebida || null, precio, promocionado ? 1 : 0]
     );
+
     res.status(201).json({ id: menuResult.insertId, mensaje: 'Guardado en MySQL' });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Cambiar estado Disponible / Agotado con un toque
+app.patch('/api/menus/:id/estado', async (req, res) => {
+  const { id } = req.params;
+  const { disponible } = req.body;
+  try {
+    await pool.query('UPDATE menus_diarios SET disponible = ? WHERE id = ?', [disponible ? 1 : 0, id]);
+    res.json({ mensaje: 'Estado actualizado' });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
+import ComensalesView from './components/ComensalesView';
 import {
-  MapPin, Search, Utensils, MessageCircle, Star, Clock, PlusCircle,
-  TrendingUp, Navigation, User, Store, LogOut, CheckCircle2, CreditCard, ShieldCheck
+  Utensils, PlusCircle, TrendingUp, Navigation, User, Store,
+  LogOut, CheckCircle2, CreditCard, ShieldCheck
 } from 'lucide-react';
 import L from 'leaflet';
 
@@ -12,42 +13,57 @@ const DATOS_RESPALDO = [
     id: 1,
     nombre: "Restaurante Tradición Huamanguina",
     direccion: "Jr. Asamblea 245, Huamanga",
+    zona: "Centro Histórico",
     whatsapp: "51966111222",
     horario: "12:00 PM - 3:30 PM",
     lat: -13.1605,
     lng: -74.2248,
     entrada: "Sopa de quinua / Ensalada fresca",
     fondo: "Arroz con pollo + Papa a la huancaína",
+    bebida: "Refresco de cebada",
     precio: 10.00,
+    disponible: true,
     promocionado: true,
+    acepta_delivery: true,
+    metodos_pago: "Yape / Plin / Efectivo",
     actualizado: "Hoy, 11:30 AM"
   },
   {
     id: 2,
     nombre: "Sabores de San Cristóbal",
     direccion: "Portal Independencia 64 (Plaza Mayor)",
+    zona: "Centro Histórico",
     whatsapp: "51966333444",
     horario: "12:15 PM - 4:00 PM",
     lat: -13.1635,
     lng: -74.2230,
     entrada: "Tequeños con guacamole",
     fondo: "Trucha frita con papas doradas y ensalada",
+    bebida: "Chicha morada",
     precio: 14.00,
+    disponible: true,
     promocionado: true,
+    acepta_delivery: true,
+    metodos_pago: "Yape / Plin / Efectivo",
     actualizado: "Hoy, 11:45 AM"
   },
   {
     id: 3,
     nombre: "Menú Universitario El Buen Gusto",
     direccion: "Av. Independencia 310 (Cerca a UNSCH)",
+    zona: "UNSCH / Ciudad Univ.",
     whatsapp: "51966555666",
     horario: "11:45 AM - 3:00 PM",
     lat: -13.1512,
     lng: -74.2215,
     entrada: "Sopa de casa",
     fondo: "Tallarines rojos con presa de pollo",
+    bebida: "Refresco de maracuyá",
     precio: 8.00,
+    disponible: true,
     promocionado: false,
+    acepta_delivery: true,
+    metodos_pago: "Yape / Efectivo",
     actualizado: "Hoy, 11:10 AM"
   }
 ];
@@ -83,12 +99,18 @@ export default function App() {
   const [vista, setVista] = useState('comensal');
   const [menus, setMenus] = useState(DATOS_RESPALDO);
   const [ubicacion, setUbicacion] = useState({ lat: -13.1631, lng: -74.2236 });
-  const [busqueda, setBusqueda] = useState('');
-  const [orden, setOrden] = useState('destacados');
 
   const [formMenu, setFormMenu] = useState({
-    nombre: '', direccion: '', whatsapp: '', horario: '12:00 PM - 3:30 PM',
-    entrada: '', fondo: '', precio: '', promocionado: false
+    nombre: '',
+    direccion: '',
+    zona: 'UNSCH / Ciudad Univ.',
+    whatsapp: '',
+    horario: '12:00 PM - 3:30 PM',
+    entrada: '',
+    fondo: '',
+    bebida: '',
+    precio: '',
+    promocionado: false
   });
 
   const mapRef = useRef(null);
@@ -115,6 +137,7 @@ export default function App() {
             lat: Number(m.lat),
             lng: Number(m.lng),
             precio: Number(m.precio),
+            disponible: m.disponible !== undefined ? Boolean(m.disponible) : true,
             promocionado: Boolean(m.promocionado),
             actualizado: 'Actualizado hoy'
           })));
@@ -139,28 +162,22 @@ export default function App() {
     };
   }, [usuario, vista]);
 
-  const menusFiltrados = menus
-    .map(m => ({ ...m, distancia: calcularDistanciaKm(ubicacion.lat, ubicacion.lng, m.lat, m.lng) }))
-    .filter(m =>
-      m.fondo.toLowerCase().includes(busqueda.toLowerCase()) ||
-      m.entrada.toLowerCase().includes(busqueda.toLowerCase()) ||
-      m.nombre.toLowerCase().includes(busqueda.toLowerCase())
-    )
-    .sort((a, b) => {
-      if (orden === 'destacados') return (b.promocionado - a.promocionado) || (a.distancia - b.distancia);
-      if (orden === 'cercania') return a.distancia - b.distancia;
-      return a.precio - b.precio;
-    });
+  const menusConDistancia = menus.map(m => ({
+    ...m,
+    distancia: calcularDistanciaKm(ubicacion.lat, ubicacion.lng, m.lat, m.lng)
+  }));
 
   useEffect(() => {
     if (!mapInstance.current || !markersLayer.current) return;
     markersLayer.current.clearLayers();
-    menusFiltrados.forEach(m => {
-      L.marker([m.lat, m.lng])
-        .addTo(markersLayer.current)
-        .bindPopup(`<b>${m.nombre}</b><br>${m.fondo} - <b>S/ ${m.precio.toFixed(2)}</b>`);
+    menusConDistancia.forEach(m => {
+      if (m.lat && m.lng) {
+        L.marker([m.lat, m.lng])
+          .addTo(markersLayer.current)
+          .bindPopup(`<b>${m.nombre}</b><br>${m.fondo} - <b>S/ ${Number(m.precio).toFixed(2)}</b>`);
+      }
     });
-  }, [menusFiltrados, vista]);
+  }, [menusConDistancia, vista]);
 
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
@@ -229,13 +246,12 @@ export default function App() {
     setAuthError('');
   };
 
-  const usarMiGps = () => {
+  const centrarMapaEnGps = () => {
     if (!navigator.geolocation) return alert('GPS no disponible');
     navigator.geolocation.getCurrentPosition(
       pos => {
         const nuevaUbi = { lat: pos.coords.latitude, lng: pos.coords.longitude };
         setUbicacion(nuevaUbi);
-        setOrden('cercania');
         if (mapInstance.current) mapInstance.current.setView([nuevaUbi.lat, nuevaUbi.lng], 16);
       },
       () => alert('Usando ubicación central: Plaza Mayor de Huamanga')
@@ -248,14 +264,19 @@ export default function App() {
       id: Date.now(),
       nombre: formMenu.nombre,
       direccion: formMenu.direccion,
+      zona: formMenu.zona,
       whatsapp: '51' + formMenu.whatsapp.replace(/\D/g, ''),
       horario: formMenu.horario,
       lat: -13.1631 + (Math.random() - 0.5) * 0.01,
       lng: -74.2236 + (Math.random() - 0.5) * 0.01,
       entrada: formMenu.entrada,
       fondo: formMenu.fondo,
+      bebida: formMenu.bebida,
       precio: parseFloat(formMenu.precio),
+      disponible: true,
       promocionado: formMenu.promocionado,
+      acepta_delivery: true,
+      metodos_pago: 'Yape / Plin / Efectivo',
       actualizado: 'Hace un momento'
     };
 
@@ -268,7 +289,7 @@ export default function App() {
     } catch (_) {}
 
     setMenus([nuevoMenu, ...menus]);
-    setFormMenu({ ...formMenu, entrada: '', fondo: '', precio: '', promocionado: false });
+    setFormMenu({ ...formMenu, entrada: '', fondo: '', bebida: '', precio: '', promocionado: false });
     setVista('comensal');
   };
 
@@ -423,7 +444,6 @@ export default function App() {
                     </span>
                   </div>
 
-                  {/* Tarjeta con QR escaneable y datos de Carlos Cancho */}
                   <div className="bg-white p-3 rounded-xl border border-slate-200 flex flex-col sm:flex-row items-center gap-3.5 shadow-sm">
                     <div className="p-1.5 bg-white border-2 border-purple-500 rounded-xl shrink-0">
                       <img
@@ -461,7 +481,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Selector de medio y N° de operación */}
                   <div className="grid grid-cols-2 gap-2 pt-1">
                     <select
                       value={authForm.metodo_pago}
@@ -513,7 +532,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800">
       <header className="bg-orange-600 text-white shadow-md sticky top-0 z-50">
-        <div className="max-w-4xl mx-auto px-4 py-3 flex flex-wrap justify-between items-center gap-2">
+        <div className="max-w-5xl mx-auto px-4 py-3 flex flex-wrap justify-between items-center gap-2">
           <div className="flex items-center gap-2">
             <Utensils className="w-6 h-6" />
             <div>
@@ -553,102 +572,25 @@ export default function App() {
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto p-4">
+      <main className="max-w-5xl mx-auto p-4">
         {vista === 'comensal' ? (
           <div className="space-y-4">
-            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
               <div>
                 <h2 className="font-bold text-slate-900">¿Qué vas a almorzar hoy en Huamanga?</h2>
-                <p className="text-xs text-slate-500">Acceso gratuito para comensales • Compara precios y distancia.</p>
+                <p className="text-xs text-slate-500">Acceso gratuito para comensales • Filtra por zona, precio y pide directo por WhatsApp.</p>
               </div>
-              <button onClick={usarMiGps} className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium px-3 py-2 rounded-lg flex items-center gap-1.5">
-                <Navigation className="w-3.5 h-3.5" /> Ordenar por mi ubicación
+              <button onClick={centrarMapaEnGps} className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium px-3 py-2 rounded-xl flex items-center gap-1.5">
+                <Navigation className="w-3.5 h-3.5" /> Centrar mapa en mi GPS
               </button>
             </div>
 
-            <div className="bg-white p-2 rounded-xl border border-slate-200 shadow-sm">
-              <div ref={mapRef} className="h-64 w-full rounded-lg z-0" />
+            <div className="bg-white p-2 rounded-2xl border border-slate-200 shadow-sm">
+              <div ref={mapRef} className="h-60 w-full rounded-xl z-0" />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <div className="sm:col-span-2 relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                <input
-                  type="text"
-                  value={busqueda}
-                  onChange={e => setBusqueda(e.target.value)}
-                  placeholder="Buscar plato o restaurante..."
-                  className="w-full pl-9 pr-3 py-2 bg-white border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-orange-500"
-                />
-              </div>
-              <select
-                value={orden}
-                onChange={e => setOrden(e.target.value)}
-                className="px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm"
-              >
-                <option value="destacados">Destacados primero</option>
-                <option value="cercania">Más cercanos</option>
-                <option value="precio">Menor precio</option>
-              </select>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {menusFiltrados.map(menu => {
-                const msg = encodeURIComponent(`Hola ${menu.nombre}, vi su menú (${menu.fondo} a S/ ${menu.precio.toFixed(2)}) en Menú Ya. ¿Tienen disponible?`);
-                return (
-                  <div key={menu.id} className={`bg-white rounded-xl p-4 shadow-sm border flex flex-col justify-between ${menu.promocionado ? 'border-amber-400 ring-1 ring-amber-300' : 'border-slate-200'}`}>
-                    <div>
-                      <div className="flex justify-between items-start gap-2 mb-2">
-                        <div>
-                          {menu.promocionado && (
-                            <span className="inline-flex items-center gap-1 bg-amber-100 text-amber-800 text-[10px] font-bold px-2 py-0.5 rounded-full mb-1">
-                              <Star className="w-3 h-3 fill-amber-500 text-amber-500" /> DESTACADO
-                            </span>
-                          )}
-                          <h3 className="font-bold text-slate-900">{menu.nombre}</h3>
-                          <p className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
-                            <MapPin className="w-3 h-3 text-orange-600 shrink-0" /> {menu.direccion} • <strong>{menu.distancia} km</strong>
-                          </p>
-                        </div>
-                        <span className="bg-emerald-100 text-emerald-800 font-extrabold text-sm px-2.5 py-1 rounded-lg shrink-0">
-                          S/ {menu.precio.toFixed(2)}
-                        </span>
-                      </div>
-
-                      <div className="bg-slate-50 p-2.5 rounded-lg text-xs space-y-1 my-2 border border-slate-100">
-                        <p><span className="font-semibold text-slate-600">Entrada:</span> {menu.entrada}</p>
-                        <p><span className="font-semibold text-slate-600">Fondo:</span> <span className="text-slate-900 font-medium">{menu.fondo}</span></p>
-                      </div>
-                    </div>
-
-                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-                      <span className="text-[11px] text-slate-400 flex items-center gap-1">
-                        <Clock className="w-3 h-3" /> {menu.actualizado}
-                      </span>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => {
-                            if (mapInstance.current) mapInstance.current.setView([menu.lat, menu.lng], 17);
-                            window.scrollTo({ top: 0, behavior: 'smooth' });
-                          }}
-                          className="text-slate-600 hover:text-orange-600 font-semibold px-2.5 py-1 rounded bg-slate-100"
-                        >
-                          Ver mapa
-                        </button>
-                        <a
-                          href={`https://wa.me/${menu.whatsapp}?text=${msg}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-3 py-1 rounded flex items-center gap-1"
-                        >
-                          <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
-                        </a>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            {/* NUEVA VISTA MEJORADA PARA COMENSALES */}
+            <ComensalesView menus={menusConDistancia} />
           </div>
         ) : (
           /* ==================== PANEL EXCLUSIVO NODO RESTAURANTE ==================== */
@@ -671,13 +613,21 @@ export default function App() {
                   <input required placeholder="Nombre del Restaurante *" value={formMenu.nombre} onChange={e => setFormMenu({ ...formMenu, nombre: e.target.value })} className="px-3 py-2 border rounded-lg text-sm" />
                   <input required placeholder="WhatsApp (ej. 966123456) *" value={formMenu.whatsapp} onChange={e => setFormMenu({ ...formMenu, whatsapp: e.target.value })} className="px-3 py-2 border rounded-lg text-sm" />
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <input required placeholder="Dirección en Huamanga *" value={formMenu.direccion} onChange={e => setFormMenu({ ...formMenu, direccion: e.target.value })} className="px-3 py-2 border rounded-lg text-sm" />
+                  <select value={formMenu.zona} onChange={e => setFormMenu({ ...formMenu, zona: e.target.value })} className="px-3 py-2 border rounded-lg text-sm bg-white">
+                    <option value="UNSCH / Ciudad Univ.">UNSCH / Ciudad Univ.</option>
+                    <option value="Centro Histórico">Centro Histórico</option>
+                    <option value="San Juan Bautista">San Juan Bautista</option>
+                    <option value="Jesús Nazareno">Jesús Nazareno</option>
+                    <option value="Carmen Alto">Carmen Alto</option>
+                  </select>
                   <input placeholder="Horario de atención" value={formMenu.horario} onChange={e => setFormMenu({ ...formMenu, horario: e.target.value })} className="px-3 py-2 border rounded-lg text-sm" />
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-orange-50 p-3 rounded-lg border border-orange-200">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-orange-50 p-3 rounded-lg border border-orange-200">
                   <input required placeholder="Entrada *" value={formMenu.entrada} onChange={e => setFormMenu({ ...formMenu, entrada: e.target.value })} className="px-3 py-2 border bg-white rounded-lg text-sm" />
                   <input required placeholder="Plato de Fondo *" value={formMenu.fondo} onChange={e => setFormMenu({ ...formMenu, fondo: e.target.value })} className="px-3 py-2 border bg-white rounded-lg text-sm" />
+                  <input placeholder="Bebida (opcional)" value={formMenu.bebida} onChange={e => setFormMenu({ ...formMenu, bebida: e.target.value })} className="px-3 py-2 border bg-white rounded-lg text-sm" />
                   <input required type="number" step="0.50" placeholder="Precio S/ *" value={formMenu.precio} onChange={e => setFormMenu({ ...formMenu, precio: e.target.value })} className="px-3 py-2 border bg-white rounded-lg text-sm" />
                 </div>
                 <label className="flex items-start gap-3 p-3 bg-amber-50 border border-amber-300 rounded-lg cursor-pointer text-xs">
