@@ -11,12 +11,39 @@ const pool = mysql.createPool({
   port: process.env.MYSQLPORT || 3306,
   user: process.env.MYSQLUSER || 'root',
   password: process.env.MYSQLPASSWORD || 'cancho30',
-  database: process.env.MYSQLDATABASE || 'menu_ya_db'
+  database: process.env.MYSQLDATABASE || 'menu_ya_db',
+  waitForConnections: true,
+  connectionLimit: 10
+});
+
+// Inicializar cuentas demo por defecto si no existen en la base de datos
+async function inicializarCuentasDemo() {
+  try {
+    await pool.query(
+      `INSERT IGNORE INTO usuarios (nombre, email, password, rol, suscripcion_pagada, metodo_pago, monto_pagado)
+       VALUES 
+       ('Cliente Huamanga', 'cliente@menuya.pe', '123456', 'cliente', 1, 'Gratuito', 0.00),
+       ('Restaurante Demo Huamanga', 'restaurante@menuya.pe', '123456', 'restaurante', 1, 'Yape', 50.00)`
+    );
+  } catch (err) {
+    console.warn('Aviso al verificar cuentas demo:', err.message);
+  }
+}
+inicializarCuentasDemo();
+
+// Ruta de verificación rápida de salud del servidor y MySQL
+app.get('/api/health', async (req, res) => {
+  try {
+    await pool.query('SELECT 1');
+    res.json({ ok: true, mensaje: 'Backend y MySQL conectados correctamente' });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: error.message });
+  }
 });
 
 // ==================== AUTENTICACIÓN (2 NODOS: CLIENTE Y RESTAURANTE) ====================
 
-// Registro con regla de negocio: Cliente = Gratis | Restaurante = Cobro previo S/ 50.00
+// Registro con regla de negocio y limpieza automática de espacios/mayúsculas
 app.post('/api/registro', async (req, res) => {
   const { nombre, email, password, rol, metodo_pago, codigo_operacion } = req.body;
 
@@ -24,6 +51,9 @@ app.post('/api/registro', async (req, res) => {
     return res.status(400).json({ error: 'Completa todos los campos obligatorios.' });
   }
 
+  const nombreLimpio = nombre.trim();
+  const emailLimpio = email.trim().toLowerCase();
+  const passwordLimpio = password.trim();
   let suscripcionPagada = true;
   let montoPagado = 0.00;
 
@@ -40,14 +70,14 @@ app.post('/api/registro', async (req, res) => {
     const [result] = await pool.query(
       `INSERT INTO usuarios (nombre, email, password, rol, suscripcion_pagada, metodo_pago, codigo_operacion, monto_pagado)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [nombre, email, password, rol, suscripcionPagada ? 1 : 0, metodo_pago || 'Gratuito', codigo_operacion || null, montoPagado]
+      [nombreLimpio, emailLimpio, passwordLimpio, rol, suscripcionPagada ? 1 : 0, metodo_pago || 'Gratuito', codigo_operacion ? codigo_operacion.trim() : null, montoPagado]
     );
 
     res.status(201).json({
       usuario: {
         id: result.insertId,
-        nombre,
-        email,
+        nombre: nombreLimpio,
+        email: emailLimpio,
         rol,
         suscripcion_pagada: true,
         monto_pagado: montoPagado
@@ -55,19 +85,27 @@ app.post('/api/registro', async (req, res) => {
     });
   } catch (error) {
     if (error.code === 'ER_DUP_ENTRY') {
-      return res.status(400).json({ error: 'Este correo electrónico ya está registrado.' });
+      return res.status(400).json({ error: 'Este correo electrónico ya está registrado. Ve a "Iniciar Sesión".' });
     }
     res.status(500).json({ error: error.message });
   }
 });
 
-// Inicio de sesión
+// Inicio de sesión tolerante a espacios y mayúsculas
 app.post('/api/login', async (req, res) => {
   const { email, password } = req.body;
+
+  if (!email || !password) {
+    return res.status(400).json({ error: 'Ingresa tu correo y contraseña.' });
+  }
+
+  const emailLimpio = email.trim().toLowerCase();
+  const passwordLimpio = password.trim();
+
   try {
     const [rows] = await pool.query(
-      'SELECT id, nombre, email, rol, suscripcion_pagada, monto_pagado FROM usuarios WHERE email = ? AND password = ?',
-      [email, password]
+      'SELECT id, nombre, email, rol, suscripcion_pagada, monto_pagado FROM usuarios WHERE LOWER(TRIM(email)) = ? AND TRIM(password) = ?',
+      [emailLimpio, passwordLimpio]
     );
 
     if (rows.length === 0) {
@@ -120,7 +158,7 @@ app.get('/api/menus', async (req, res) => {
   }
 });
 
-// Publicar nuevo menú (compatible con el formulario actual y los nuevos campos)
+// Publicar nuevo menú (reutiliza el restaurante si ya existe para evitar duplicados)
 app.post('/api/menus', async (req, res) => {
   const {
     nombre,
@@ -141,28 +179,54 @@ app.post('/api/menus', async (req, res) => {
   } = req.body;
 
   try {
-    const [restResult] = await pool.query(
-      `INSERT INTO restaurantes 
-       (nombre, direccion, telefono_whatsapp, horario_atencion, latitud, longitud, zona, acepta_delivery, metodos_pago, imagen_url) 
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        nombre,
-        direccion,
-        whatsapp,
-        horario || '12:00 PM - 3:30 PM',
-        lat || null,
-        lng || null,
-        zona || 'UNSCH / Ciudad Univ.',
-        acepta_delivery !== undefined ? (acepta_delivery ? 1 : 0) : 1,
-        metodos_pago || 'Yape / Plin / Efectivo',
-        imagen_url || null
-      ]
+    const [existentes] = await pool.query(
+      'SELECT id FROM restaurantes WHERE LOWER(TRIM(nombre)) = ? LIMIT 1',
+      [nombre.trim().toLowerCase()]
     );
+
+    let restauranteId;
+
+    if (existentes.length > 0) {
+      restauranteId = existentes[0].id;
+      await pool.query(
+        `UPDATE restaurantes 
+         SET direccion = ?, telefono_whatsapp = ?, horario_atencion = ?, zona = ?, acepta_delivery = ?, metodos_pago = ?
+         WHERE id = ?`,
+        [
+          direccion,
+          whatsapp,
+          horario || '12:00 PM - 3:30 PM',
+          zona || 'UNSCH / Ciudad Univ.',
+          acepta_delivery !== undefined ? (acepta_delivery ? 1 : 0) : 1,
+          metodos_pago || 'Yape / Plin / Efectivo',
+          restauranteId
+        ]
+      );
+    } else {
+      const [restResult] = await pool.query(
+        `INSERT INTO restaurantes 
+         (nombre, direccion, telefono_whatsapp, horario_atencion, latitud, longitud, zona, acepta_delivery, metodos_pago, imagen_url) 
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          nombre.trim(),
+          direccion,
+          whatsapp,
+          horario || '12:00 PM - 3:30 PM',
+          lat || null,
+          lng || null,
+          zona || 'UNSCH / Ciudad Univ.',
+          acepta_delivery !== undefined ? (acepta_delivery ? 1 : 0) : 1,
+          metodos_pago || 'Yape / Plin / Efectivo',
+          imagen_url || null
+        ]
+      );
+      restauranteId = restResult.insertId;
+    }
 
     const [menuResult] = await pool.query(
       `INSERT INTO menus_diarios (restaurante_id, entrada, plato_fondo, bebida, precio, disponible, es_promocionado) 
        VALUES (?, ?, ?, ?, ?, 1, ?)`,
-      [restResult.insertId, entrada, fondo, bebida || null, precio, promocionado ? 1 : 0]
+      [restauranteId, entrada, fondo, bebida || null, precio, promocionado ? 1 : 0]
     );
 
     res.status(201).json({ id: menuResult.insertId, mensaje: 'Guardado en MySQL' });
