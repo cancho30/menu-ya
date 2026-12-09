@@ -1,12 +1,13 @@
 import { useState, useEffect, useRef } from 'react';
 import ComensalesView from './components/ComensalesView';
+import AdminAprobaciones from './components/AdminAprobaciones';
 import {
   Utensils, PlusCircle, TrendingUp, Navigation, User, Store,
-  LogOut, CheckCircle2, CreditCard, ShieldCheck
+  LogOut, CheckCircle2, CreditCard, ShieldCheck, Clock
 } from 'lucide-react';
 import L from 'leaflet';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001/api';
+const API_BASE = import.meta.env.VITE_API_URL || 'https://menu-ya-production.up.railway.app/api';
 
 const DATOS_RESPALDO = [
   {
@@ -80,6 +81,11 @@ function calcularDistanciaKm(lat1, lon1, lat2, lon2) {
 }
 
 export default function App() {
+  // Si la URL termina en /admin, renderiza el panel móvil de aprobaciones
+  if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+    return <AdminAprobaciones />;
+  }
+
   const [usuario, setUsuario] = useState(() => {
     const guardado = localStorage.getItem('menuya_usuario');
     return guardado ? JSON.parse(guardado) : null;
@@ -90,11 +96,14 @@ export default function App() {
   const [authForm, setAuthForm] = useState({
     nombre: '',
     email: '',
+    whatsapp: '',
     password: '',
     metodo_pago: 'Yape',
     codigo_operacion: ''
   });
   const [authError, setAuthError] = useState('');
+  const [registroPendiente, setRegistroPendiente] = useState(null);
+  const [enviandoAuth, setEnviandoAuth] = useState(false);
 
   const [vista, setVista] = useState('comensal');
   const [menus, setMenus] = useState(DATOS_RESPALDO);
@@ -121,7 +130,11 @@ export default function App() {
     if (usuario) {
       setVista(usuario.rol === 'restaurante' ? 'restaurante' : 'comensal');
       if (usuario.rol === 'restaurante') {
-        setFormMenu(prev => ({ ...prev, nombre: usuario.nombre }));
+        setFormMenu(prev => ({
+          ...prev,
+          nombre: usuario.nombre,
+          whatsapp: usuario.whatsapp ? String(usuario.whatsapp).replace(/^51/, '') : prev.whatsapp
+        }));
       }
     }
   }, [usuario]);
@@ -184,35 +197,53 @@ export default function App() {
     setAuthError('');
 
     if (modoAuth === 'registro') {
-      if (nodoSeleccionado === 'restaurante' && authForm.codigo_operacion.trim().length < 4) {
-        setAuthError('Para habilitar el acceso como Restaurante debes confirmar el pago de S/ 50.00 ingresando tu N° de operación.');
-        return;
+      if (nodoSeleccionado === 'restaurante') {
+        if (!/^\d{3}$/.test(authForm.codigo_operacion.trim())) {
+          setAuthError('Ingresa exactamente los 3 dígitos numéricos del Código de Seguridad que aparece en tu comprobante Yape.');
+          return;
+        }
+        if (authForm.whatsapp.replace(/\D/g, '').length < 9) {
+          setAuthError('Ingresa tu número de WhatsApp de 9 dígitos para avisarte cuando tu cuenta sea aprobada.');
+          return;
+        }
       }
 
+      setEnviandoAuth(true);
       try {
         const res = await fetch(`${API_BASE}/registro`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...authForm, rol: nodoSeleccionado })
+          body: JSON.stringify({
+            ...authForm,
+            codigo_seguridad_yape: authForm.codigo_operacion.trim(),
+            rol: nodoSeleccionado
+          })
         });
         const data = await res.json();
-        if (!res.ok) return setAuthError(data.error || 'Error al registrar');
+        if (!res.ok) {
+          setEnviandoAuth(false);
+          return setAuthError(data.error || 'Error al registrar');
+        }
+
+        if (nodoSeleccionado === 'restaurante' || data.estado === 'pendiente') {
+          setRegistroPendiente({
+            nombre: authForm.nombre,
+            codigoYape: authForm.codigo_operacion.trim(),
+            whatsapp: authForm.whatsapp
+          });
+          setEnviandoAuth(false);
+          return;
+        }
 
         localStorage.setItem('menuya_usuario', JSON.stringify(data.usuario));
         setUsuario(data.usuario);
       } catch {
-        const userSimulado = {
-          id: Date.now(),
-          nombre: authForm.nombre,
-          email: authForm.email,
-          rol: nodoSeleccionado,
-          suscripcion_pagada: true,
-          monto_pagado: nodoSeleccionado === 'restaurante' ? 50 : 0
-        };
-        localStorage.setItem('menuya_usuario', JSON.stringify(userSimulado));
-        setUsuario(userSimulado);
+        setAuthError('No se pudo conectar con el servidor. Verifica tu conexión e inténtalo de nuevo.');
+      } finally {
+        setEnviandoAuth(false);
       }
     } else {
+      setEnviandoAuth(true);
       try {
         const res = await fetch(`${API_BASE}/login`, {
           method: 'POST',
@@ -220,7 +251,10 @@ export default function App() {
           body: JSON.stringify({ email: authForm.email, password: authForm.password })
         });
         const data = await res.json();
-        if (!res.ok) return setAuthError(data.error || 'Credenciales inválidas');
+        if (!res.ok) {
+          setEnviandoAuth(false);
+          return setAuthError(data.error || 'Credenciales inválidas');
+        }
 
         localStorage.setItem('menuya_usuario', JSON.stringify(data.usuario));
         setUsuario(data.usuario);
@@ -235,6 +269,8 @@ export default function App() {
         };
         localStorage.setItem('menuya_usuario', JSON.stringify(userDemo));
         setUsuario(userDemo);
+      } finally {
+        setEnviandoAuth(false);
       }
     }
   };
@@ -242,7 +278,8 @@ export default function App() {
   const cerrarSesion = () => {
     localStorage.removeItem('menuya_usuario');
     setUsuario(null);
-    setAuthForm({ nombre: '', email: '', password: '', metodo_pago: 'Yape', codigo_operacion: '' });
+    setRegistroPendiente(null);
+    setAuthForm({ nombre: '', email: '', whatsapp: '', password: '', metodo_pago: 'Yape', codigo_operacion: '' });
     setAuthError('');
   };
 
@@ -327,197 +364,256 @@ export default function App() {
           </div>
 
           <div className="bg-white p-6 rounded-2xl shadow-lg border border-slate-200">
-            <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl mb-5 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => { setModoAuth('login'); setAuthError(''); }}
-                className={`py-2 rounded-lg transition ${modoAuth === 'login' ? 'bg-white text-orange-600 shadow' : 'text-slate-600'}`}
-              >
-                Iniciar Sesión
-              </button>
-              <button
-                type="button"
-                onClick={() => { setModoAuth('registro'); setAuthError(''); }}
-                className={`py-2 rounded-lg transition ${modoAuth === 'registro' ? 'bg-white text-orange-600 shadow' : 'text-slate-600'}`}
-              >
-                Crear Cuenta
-              </button>
-            </div>
-
-            {modoAuth === 'registro' && (
-              <div className="mb-4">
-                <label className="block text-xs font-bold text-slate-700 mb-2">Selecciona tu tipo de cuenta (Nodo):</label>
-                <div className="grid grid-cols-2 gap-2.5">
+            {registroPendiente ? (
+              <div className="text-center space-y-4 py-4">
+                <div className="w-14 h-14 bg-amber-100 text-amber-600 rounded-full flex items-center justify-center mx-auto">
+                  <Clock className="w-8 h-8" />
+                </div>
+                <h2 className="text-xl font-extrabold text-slate-900">¡Registro Recibido!</h2>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Hemos recibido la solicitud de <strong>{registroPendiente.nombre}</strong> con el Código de Seguridad Yape{' '}
+                  <span className="font-extrabold text-purple-700 bg-purple-100 px-2 py-0.5 rounded">
+                    {registroPendiente.codigoYape}
+                  </span>.
+                </p>
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900">
+                  El administrador está verificando tu Yape de <strong>S/ 50.00</strong>. En pocos minutos recibirás un mensaje a tu WhatsApp (<strong>{registroPendiente.whatsapp}</strong>) confirmando la activación.
+                </div>
+                <div className="flex flex-col gap-2 pt-2">
+                  <a
+                    href={`https://wa.me/51917668184?text=${encodeURIComponent(`Hola, acabo de registrar mi restaurante "${registroPendiente.nombre}" en Menú Ya con código Yape ${registroPendiente.codigoYape}.`)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl text-xs transition"
+                  >
+                    Avisar por WhatsApp al Administrador
+                  </a>
                   <button
                     type="button"
-                    onClick={() => { setNodoSeleccionado('cliente'); setAuthError(''); }}
-                    className={`p-3 rounded-xl border text-left transition ${
-                      nodoSeleccionado === 'cliente'
-                        ? 'border-emerald-600 bg-emerald-50 ring-1 ring-emerald-500'
-                        : 'border-slate-200 hover:bg-slate-50'
-                    }`}
+                    onClick={() => {
+                      setRegistroPendiente(null);
+                      setModoAuth('login');
+                    }}
+                    className="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2 rounded-xl text-xs transition"
                   >
-                    <div className="flex items-center justify-between mb-1">
-                      <User className="w-4 h-4 text-emerald-600" />
-                      <span className="text-[10px] font-bold bg-emerald-200 text-emerald-900 px-1.5 py-0.5 rounded">GRATIS</span>
-                    </div>
-                    <div className="text-xs font-bold text-slate-900">Soy Cliente</div>
-                    <div className="text-[11px] text-slate-500">Buscar y comparar menús</div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => { setNodoSeleccionado('restaurante'); setAuthError(''); }}
-                    className={`p-3 rounded-xl border text-left transition ${
-                      nodoSeleccionado === 'restaurante'
-                        ? 'border-orange-600 bg-orange-50 ring-1 ring-orange-500'
-                        : 'border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <Store className="w-4 h-4 text-orange-600" />
-                      <span className="text-[10px] font-bold bg-orange-200 text-orange-900 px-1.5 py-0.5 rounded">S/ 50/MES</span>
-                    </div>
-                    <div className="text-xs font-bold text-slate-900">Soy Restaurante</div>
-                    <div className="text-[11px] text-slate-500">Publicar oferta diaria</div>
+                    Volver a Iniciar Sesión
                   </button>
                 </div>
               </div>
-            )}
-
-            {authError && (
-              <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg">
-                {authError}
-              </div>
-            )}
-
-            <form onSubmit={handleAuthSubmit} className="space-y-3.5">
-              {modoAuth === 'registro' && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {nodoSeleccionado === 'restaurante' ? 'Nombre del Restaurante *' : 'Tu Nombre Completo *'}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder={nodoSeleccionado === 'restaurante' ? 'Ej. El Rincón Huamanguino' : 'Ej. Juan Pérez'}
-                    value={authForm.nombre}
-                    onChange={e => setAuthForm({ ...authForm, nombre: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-orange-500"
-                  />
+            ) : (
+              <>
+                <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl mb-5 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => { setModoAuth('login'); setAuthError(''); }}
+                    className={`py-2 rounded-lg transition ${modoAuth === 'login' ? 'bg-white text-orange-600 shadow' : 'text-slate-600'}`}
+                  >
+                    Iniciar Sesión
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setModoAuth('registro'); setAuthError(''); }}
+                    className={`py-2 rounded-lg transition ${modoAuth === 'registro' ? 'bg-white text-orange-600 shadow' : 'text-slate-600'}`}
+                  >
+                    Crear Cuenta
+                  </button>
                 </div>
-              )}
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Correo Electrónico *</label>
-                <input
-                  type="email"
-                  required
-                  placeholder="correo@ejemplo.com"
-                  value={authForm.email}
-                  onChange={e => setAuthForm({ ...authForm, email: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-orange-500"
-                />
-              </div>
+                {modoAuth === 'registro' && (
+                  <div className="mb-4">
+                    <label className="block text-xs font-bold text-slate-700 mb-2">Selecciona tu tipo de cuenta (Nodo):</label>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => { setNodoSeleccionado('cliente'); setAuthError(''); }}
+                        className={`p-3 rounded-xl border text-left transition ${
+                          nodoSeleccionado === 'cliente'
+                            ? 'border-emerald-600 bg-emerald-50 ring-1 ring-emerald-500'
+                            : 'border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between mb-1">
+                          <User className="w-4 h-4 text-emerald-600" />
+                          <span className="text-[10px] font-bold bg-emerald-200 text-emerald-900 px-1.5 py-0.5 rounded">GRATIS</span>
+                        </div>
+                        <div className="text-xs font-bold text-slate-900">Soy Cliente</div>
+                        <div className="text-[11px] text-slate-500">Buscar y comparar menús</div>
+                      </button>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Contraseña *</label>
-                <input
-                  type="password"
-                  required
-                  placeholder="••••••••"
-                  value={authForm.password}
-                  onChange={e => setAuthForm({ ...authForm, password: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-orange-500"
-                />
-              </div>
-
-              {/* MÓDULO DE COBRO PREVIO OBLIGATORIO PARA NODO RESTAURANTE (S/ 50.00) */}
-              {modoAuth === 'registro' && nodoSeleccionado === 'restaurante' && (
-                <div className="p-4 bg-gradient-to-br from-purple-50 via-amber-50 to-orange-50 border border-amber-300 rounded-xl space-y-3 shadow-inner">
-                  <div className="flex items-center justify-between border-b border-amber-200/80 pb-2">
-                    <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                      <CreditCard className="w-4 h-4 text-purple-600" /> Suscripción Mensual
-                    </span>
-                    <span className="bg-orange-600 text-white text-xs font-extrabold px-2.5 py-0.5 rounded-full shadow-sm">
-                      S/ 50.00
-                    </span>
+                      <button
+                        type="button"
+                        onClick={() => { setNodoSeleccionado('restaurante'); setAuthError(''); }}
+                        className={`p-3 rounded-xl border text-left transition ${
+                          nodoSeleccionado === 'restaurante'
+                            ? 'border-orange-600 bg-orange-50 ring-1 ring-orange-500'
+                            : 'border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between mb-1">
+                          <Store className="w-4 h-4 text-orange-600" />
+                          <span className="text-[10px] font-bold bg-orange-200 text-orange-900 px-1.5 py-0.5 rounded">S/ 50/MES</span>
+                        </div>
+                        <div className="text-xs font-bold text-slate-900">Soy Restaurante</div>
+                        <div className="text-[11px] text-slate-500">Publicar oferta diaria</div>
+                      </button>
+                    </div>
                   </div>
+                )}
 
-                  <div className="bg-white p-3 rounded-xl border border-slate-200 flex flex-col sm:flex-row items-center gap-3.5 shadow-sm">
-                    <div className="p-1.5 bg-white border-2 border-purple-500 rounded-xl shrink-0">
-                      <img
-                        src="/yape-qr.jpeg"
-                        alt="QR Yape Plin Carlos Cancho"
-                        className="w-24 h-24 rounded-lg object-contain"
+                {authError && (
+                  <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg">
+                    {authError}
+                  </div>
+                )}
+
+                <form onSubmit={handleAuthSubmit} className="space-y-3.5">
+                  {modoAuth === 'registro' && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {nodoSeleccionado === 'restaurante' ? 'Nombre del Restaurante *' : 'Tu Nombre Completo *'}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder={nodoSeleccionado === 'restaurante' ? 'Ej. El Rincón Huamanguino' : 'Ej. Juan Pérez'}
+                        value={authForm.nombre}
+                        onChange={e => setAuthForm({ ...authForm, nombre: e.target.value })}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-orange-500"
                       />
                     </div>
+                  )}
 
-                    <div className="text-center sm:text-left space-y-1 flex-1">
-                      <div className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider bg-purple-100 text-purple-800 px-2 py-0.5 rounded">
-                        Escanea con Yape o Plin
-                      </div>
-                      <p className="text-xs text-slate-700">
-                        Titular: <strong className="text-slate-900">Carlos Cancho</strong>
-                      </p>
-                      <div className="flex items-center justify-center sm:justify-start gap-2">
-                        <span className="text-sm font-extrabold text-purple-700 tracking-wide">
-                          917 668 184
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard.writeText('917668184');
-                            alert('Número 917668184 copiado al portapapeles');
-                          }}
-                          className="text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-0.5 rounded border border-slate-300 transition"
-                        >
-                          Copiar
-                        </button>
-                      </div>
-                      <p className="text-[10px] text-slate-500 leading-tight">
-                        Transfiere <strong>S/ 50.00</strong> e ingresa el código de operación abajo para activar tu cuenta.
-                      </p>
+                  {modoAuth === 'registro' && nodoSeleccionado === 'restaurante' && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">WhatsApp del Restaurante (para confirmación) *</label>
+                      <input
+                        type="tel"
+                        required
+                        maxLength={9}
+                        placeholder="Ej. 966123456"
+                        value={authForm.whatsapp}
+                        onChange={e => setAuthForm({ ...authForm, whatsapp: e.target.value.replace(/\D/g, '').slice(0, 9) })}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-orange-500"
+                      />
                     </div>
-                  </div>
+                  )}
 
-                  <div className="grid grid-cols-2 gap-2 pt-1">
-                    <select
-                      value={authForm.metodo_pago}
-                      onChange={e => setAuthForm({ ...authForm, metodo_pago: e.target.value })}
-                      className="px-2.5 py-2 bg-white border border-amber-300 rounded-lg text-xs font-semibold text-slate-700 focus:outline-none focus:border-orange-500"
-                    >
-                      <option value="Yape">Yape (917668184)</option>
-                      <option value="Plin">Plin (917668184)</option>
-                      <option value="Transferencia">Transferencia Bancaria</option>
-                    </select>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Correo Electrónico *</label>
                     <input
-                      type="text"
+                      type="email"
                       required
-                      placeholder="N° Operación (ej. 482910)"
-                      value={authForm.codigo_operacion}
-                      onChange={e => setAuthForm({ ...authForm, codigo_operacion: e.target.value })}
-                      className="px-2.5 py-2 bg-white border border-amber-300 rounded-lg text-xs focus:outline-none focus:border-orange-500"
+                      placeholder="correo@ejemplo.com"
+                      value={authForm.email}
+                      onChange={e => setAuthForm({ ...authForm, email: e.target.value })}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-orange-500"
                     />
                   </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Contraseña *</label>
+                    <input
+                      type="password"
+                      required
+                      placeholder="••••••••"
+                      value={authForm.password}
+                      onChange={e => setAuthForm({ ...authForm, password: e.target.value })}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-orange-500"
+                    />
+                  </div>
+
+                  {/* MÓDULO DE COBRO PREVIO OBLIGATORIO PARA NODO RESTAURANTE (S/ 50.00) */}
+                  {modoAuth === 'registro' && nodoSeleccionado === 'restaurante' && (
+                    <div className="p-4 bg-gradient-to-br from-purple-50 via-amber-50 to-orange-50 border border-amber-300 rounded-xl space-y-3 shadow-inner">
+                      <div className="flex items-center justify-between border-b border-amber-200/80 pb-2">
+                        <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                          <CreditCard className="w-4 h-4 text-purple-600" /> Suscripción Mensual
+                        </span>
+                        <span className="bg-orange-600 text-white text-xs font-extrabold px-2.5 py-0.5 rounded-full shadow-sm">
+                          S/ 50.00
+                        </span>
+                      </div>
+
+                      <div className="bg-white p-3 rounded-xl border border-slate-200 flex flex-col sm:flex-row items-center gap-3.5 shadow-sm">
+                        <div className="p-1.5 bg-white border-2 border-purple-500 rounded-xl shrink-0">
+                          <img
+                            src="/yape-qr.jpeg"
+                            alt="QR Yape Plin Carlos Cancho"
+                            className="w-24 h-24 rounded-lg object-contain"
+                          />
+                        </div>
+
+                        <div className="text-center sm:text-left space-y-1 flex-1">
+                          <div className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider bg-purple-100 text-purple-800 px-2 py-0.5 rounded">
+                            Escanea con Yape o Plin
+                          </div>
+                          <p className="text-xs text-slate-700">
+                            Titular: <strong className="text-slate-900">Carlos Cancho</strong>
+                          </p>
+                          <div className="flex items-center justify-center sm:justify-start gap-2">
+                            <span className="text-sm font-extrabold text-purple-700 tracking-wide">
+                              917 668 184
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard.writeText('917668184');
+                                alert('Número 917668184 copiado al portapapeles');
+                              }}
+                              className="text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-0.5 rounded border border-slate-300 transition"
+                            >
+                              Copiar
+                            </button>
+                          </div>
+                          <p className="text-[10px] text-slate-500 leading-tight">
+                            Yapea <strong>S/ 50.00</strong> e ingresa los <strong>3 dígitos del Código de Seguridad</strong> de tu comprobante.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        <select
+                          value={authForm.metodo_pago}
+                          onChange={e => setAuthForm({ ...authForm, metodo_pago: e.target.value })}
+                          className="px-2.5 py-2 bg-white border border-amber-300 rounded-lg text-xs font-semibold text-slate-700 focus:outline-none focus:border-orange-500"
+                        >
+                          <option value="Yape">Yape (917668184)</option>
+                          <option value="Plin">Plin (917668184)</option>
+                        </select>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={3}
+                          required
+                          placeholder="Cód. Seguridad (3 dígitos)"
+                          value={authForm.codigo_operacion}
+                          onChange={e => setAuthForm({ ...authForm, codigo_operacion: e.target.value.replace(/\D/g, '').slice(0, 3) })}
+                          className="px-2.5 py-2 bg-white border border-purple-400 rounded-lg text-xs font-extrabold tracking-widest text-center text-purple-900 focus:outline-none focus:border-purple-600"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={enviandoAuth}
+                    className="w-full bg-orange-600 hover:bg-orange-700 disabled:opacity-60 text-white font-bold py-2.5 rounded-xl shadow transition text-sm"
+                  >
+                    {enviandoAuth
+                      ? 'Procesando...'
+                      : modoAuth === 'login'
+                        ? 'Ingresar a Menú Ya'
+                        : nodoSeleccionado === 'restaurante'
+                          ? 'Enviar Comprobante Yape y Registrarme'
+                          : 'Registrarme Gratis e Ingresar'}
+                  </button>
+                </form>
+
+                <div className="mt-4 pt-3 border-t border-slate-100 text-[11px] text-slate-400 text-center">
+                  Demo rápida: <strong>cliente@menuya.pe</strong> o <strong>restaurante@menuya.pe</strong> (Clave: 123456)
                 </div>
-              )}
-
-              <button
-                type="submit"
-                className="w-full bg-orange-600 hover:bg-orange-700 text-white font-bold py-2.5 rounded-xl shadow transition text-sm"
-              >
-                {modoAuth === 'login'
-                  ? 'Ingresar a Menú Ya'
-                  : nodoSeleccionado === 'restaurante'
-                    ? 'Confirmar Pago (S/ 50.00) y Registrarme'
-                    : 'Registrarme Gratis e Ingresar'}
-              </button>
-            </form>
-
-            <div className="mt-4 pt-3 border-t border-slate-100 text-[11px] text-slate-400 text-center">
-              Demo rápida: <strong>cliente@menuya.pe</strong> o <strong>restaurante@menuya.pe</strong> (Clave: 123456)
-            </div>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -589,7 +685,6 @@ export default function App() {
               <div ref={mapRef} className="h-60 w-full rounded-xl z-0" />
             </div>
 
-            {/* NUEVA VISTA MEJORADA PARA COMENSALES */}
             <ComensalesView menus={menusConDistancia} />
           </div>
         ) : (

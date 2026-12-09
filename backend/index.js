@@ -16,14 +16,47 @@ const pool = mysql.createPool({
   connectionLimit: 10
 });
 
+// ==================== NOTIFICACIÓN PUSH AL CELULAR (TELEGRAM) ====================
+async function notificarAdminTelegram({ nombre, email, whatsapp, codigoYape }) {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const chatId = process.env.TELEGRAM_CHAT_ID;
+  const frontendUrl = (process.env.FRONTEND_URL || 'https://menu-ya-eta.vercel.app').replace(/\/$/, '');
+
+  if (!token || !chatId) return;
+
+  const mensaje = [
+    `🔔 *NUEVO RESTAURANTE EN MENÚ YA*`,
+    `🏪 *Local/Dueño:* ${nombre}`,
+    `📱 *WhatsApp:* ${whatsapp || 'No registrado'}`,
+    `📧 *Correo:* ${email}`,
+    `💜 *Código Seguridad Yape:* \`${codigoYape}\``,
+    ``,
+    `👉 *Aprobar desde tu celular:* ${frontendUrl}/admin`
+  ].join('\n');
+
+  try {
+    await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: mensaje,
+        parse_mode: 'Markdown'
+      })
+    });
+  } catch (err) {
+    console.error('Error enviando aviso a Telegram:', err.message);
+  }
+}
+
 // Inicializar cuentas demo por defecto si no existen en la base de datos
 async function inicializarCuentasDemo() {
   try {
     await pool.query(
-      `INSERT IGNORE INTO usuarios (nombre, email, password, rol, suscripcion_pagada, metodo_pago, monto_pagado)
+      `INSERT IGNORE INTO usuarios (nombre, email, password, rol, estado, suscripcion_pagada, metodo_pago, monto_pagado)
        VALUES 
-       ('Cliente Huamanga', 'cliente@menuya.pe', '123456', 'cliente', 1, 'Gratuito', 0.00),
-       ('Restaurante Demo Huamanga', 'restaurante@menuya.pe', '123456', 'restaurante', 1, 'Yape', 50.00)`
+       ('Cliente Huamanga', 'cliente@menuya.pe', '123456', 'cliente', 'activo', 1, 'Gratuito', 0.00),
+       ('Restaurante Demo Huamanga', 'restaurante@menuya.pe', '123456', 'restaurante', 'activo', 1, 'Yape', 50.00)`
     );
   } catch (err) {
     console.warn('Aviso al verificar cuentas demo:', err.message);
@@ -41,11 +74,10 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
-// ==================== AUTENTICACIÓN (2 NODOS: CLIENTE Y RESTAURANTE) ====================
+// ==================== AUTENTICACIÓN (CLIENTE Y RESTAURANTE CON YAPE 3 DÍGITOS) ====================
 
-// Registro con regla de negocio y limpieza automática de espacios/mayúsculas
 app.post('/api/registro', async (req, res) => {
-  const { nombre, email, password, rol, metodo_pago, codigo_operacion } = req.body;
+  const { nombre, email, whatsapp, password, rol, metodo_pago, codigo_operacion, codigo_seguridad_yape } = req.body;
 
   if (!nombre || !email || !password || !rol) {
     return res.status(400).json({ error: 'Completa todos los campos obligatorios.' });
@@ -54,24 +86,69 @@ app.post('/api/registro', async (req, res) => {
   const nombreLimpio = nombre.trim();
   const emailLimpio = email.trim().toLowerCase();
   const passwordLimpio = password.trim();
-  let suscripcionPagada = true;
+  const whatsappLimpio = whatsapp ? whatsapp.trim() : null;
+
+  // Acepta el código de 3 dígitos enviado como codigo_seguridad_yape o codigo_operacion
+  const codigoYape = String(codigo_seguridad_yape || codigo_operacion || '').trim();
+
+  let estadoInicial = 'activo';
+  let suscripcionPagada = 1;
   let montoPagado = 0.00;
 
   if (rol === 'restaurante') {
-    if (!metodo_pago || !codigo_operacion || codigo_operacion.trim().length < 4) {
+    if (!/^\d{3}$/.test(codigoYape)) {
       return res.status(402).json({
-        error: 'Para ingresar como Restaurante debes completar el pago de suscripción mensual (S/ 50.00).'
+        error: 'Ingresa el código de seguridad numérico de 3 dígitos de tu comprobante Yape.'
       });
     }
+    estadoInicial = 'pendiente';
+    suscripcionPagada = 0;
     montoPagado = 50.00;
   }
 
   try {
     const [result] = await pool.query(
-      `INSERT INTO usuarios (nombre, email, password, rol, suscripcion_pagada, metodo_pago, codigo_operacion, monto_pagado)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [nombreLimpio, emailLimpio, passwordLimpio, rol, suscripcionPagada ? 1 : 0, metodo_pago || 'Gratuito', codigo_operacion ? codigo_operacion.trim() : null, montoPagado]
+      `INSERT INTO usuarios 
+       (nombre, email, whatsapp, password, rol, estado, suscripcion_pagada, metodo_pago, codigo_operacion, codigo_seguridad_yape, monto_pagado)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        nombreLimpio,
+        emailLimpio,
+        whatsappLimpio,
+        passwordLimpio,
+        rol,
+        estadoInicial,
+        suscripcionPagada,
+        rol === 'restaurante' ? (metodo_pago || 'Yape') : 'Gratuito',
+        rol === 'restaurante' ? codigoYape : null,
+        rol === 'restaurante' ? codigoYape : null,
+        montoPagado
+      ]
     );
+
+    if (rol === 'restaurante') {
+      await notificarAdminTelegram({
+        nombre: nombreLimpio,
+        email: emailLimpio,
+        whatsapp: whatsappLimpio,
+        codigoYape
+      });
+
+      return res.status(201).json({
+        mensaje: 'Registro recibido. Espera la confirmación de tu pago Yape por el administrador.',
+        estado: 'pendiente',
+        usuario: {
+          id: result.insertId,
+          nombre: nombreLimpio,
+          email: emailLimpio,
+          whatsapp: whatsappLimpio,
+          rol,
+          estado: 'pendiente',
+          suscripcion_pagada: false,
+          monto_pagado: montoPagado
+        }
+      });
+    }
 
     res.status(201).json({
       usuario: {
@@ -79,8 +156,9 @@ app.post('/api/registro', async (req, res) => {
         nombre: nombreLimpio,
         email: emailLimpio,
         rol,
+        estado: 'activo',
         suscripcion_pagada: true,
-        monto_pagado: montoPagado
+        monto_pagado: 0.00
       }
     });
   } catch (error) {
@@ -91,7 +169,14 @@ app.post('/api/registro', async (req, res) => {
   }
 });
 
-// Inicio de sesión tolerante a espacios y mayúsculas
+// Ruta compatible por si el frontend llama a /api/registro-restaurante
+app.post('/api/registro-restaurante', (req, res, next) => {
+  req.body.rol = 'restaurante';
+  req.url = '/api/registro';
+  app.handle(req, res, next);
+});
+
+// Inicio de sesión verificando estado de aprobación
 app.post('/api/login', async (req, res) => {
   const { email, password } = req.body;
 
@@ -104,7 +189,7 @@ app.post('/api/login', async (req, res) => {
 
   try {
     const [rows] = await pool.query(
-      'SELECT id, nombre, email, rol, suscripcion_pagada, monto_pagado FROM usuarios WHERE LOWER(TRIM(email)) = ? AND TRIM(password) = ?',
+      'SELECT id, nombre, email, whatsapp, rol, estado, suscripcion_pagada, monto_pagado FROM usuarios WHERE LOWER(TRIM(email)) = ? AND TRIM(password) = ?',
       [emailLimpio, passwordLimpio]
     );
 
@@ -113,11 +198,75 @@ app.post('/api/login', async (req, res) => {
     }
 
     const usuario = rows[0];
-    if (usuario.rol === 'restaurante' && !usuario.suscripcion_pagada) {
-      return res.status(402).json({ error: 'Tu suscripción mensual de S/ 50.00 está pendiente de pago.' });
+
+    if (usuario.rol === 'restaurante') {
+      if (usuario.estado === 'pendiente') {
+        return res.status(403).json({
+          error: 'Tu cuenta está pendiente de verificación de pago Yape. Te avisaremos por WhatsApp en unos minutos.',
+          estado: 'pendiente'
+        });
+      }
+      if (usuario.estado === 'rechazado') {
+        return res.status(403).json({
+          error: 'El código de seguridad Yape no coincidió. Escríbenos por WhatsApp para validarlo.',
+          estado: 'rechazado'
+        });
+      }
+      if (!usuario.suscripcion_pagada && usuario.estado !== 'activo') {
+        return res.status(402).json({ error: 'Tu suscripción mensual de S/ 50.00 está pendiente de pago.' });
+      }
     }
 
     res.json({ usuario });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ==================== PANEL ADMINISTRADOR (/admin EN EL CELULAR) ====================
+
+function verificarAdmin(req, res, next) {
+  const key = req.headers['x-admin-key'];
+  const adminKey = process.env.ADMIN_KEY || 'MenuYa2026';
+  if (!key || key !== adminKey) {
+    return res.status(401).json({ error: 'Clave de administrador incorrecta.' });
+  }
+  next();
+}
+
+// Listar restaurantes pendientes de aprobación
+app.get('/api/admin/pendientes', verificarAdmin, async (req, res) => {
+  try {
+    const [rows] = await pool.query(
+      `SELECT id, nombre, email, whatsapp, metodo_pago, codigo_seguridad_yape, monto_pagado, estado
+       FROM usuarios
+       WHERE rol = 'restaurante' AND estado = 'pendiente'
+       ORDER BY id DESC`
+    );
+    res.json(rows);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Aprobar o rechazar restaurante con un toque
+app.patch('/api/admin/aprobar/:id', verificarAdmin, async (req, res) => {
+  const { id } = req.params;
+  const { accion } = req.body; // 'aprobar' o 'rechazar'
+
+  if (!['aprobar', 'rechazar'].includes(accion)) {
+    return res.status(400).json({ error: 'Acción no válida.' });
+  }
+
+  const nuevoEstado = accion === 'aprobar' ? 'activo' : 'rechazado';
+  const pagado = accion === 'aprobar' ? 1 : 0;
+
+  try {
+    await pool.query(
+      'UPDATE usuarios SET estado = ?, suscripcion_pagada = ? WHERE id = ?',
+      [nuevoEstado, pagado, id]
+    );
+    res.json({ mensaje: `Restaurante ${nuevoEstado} correctamente`, estado: nuevoEstado });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
