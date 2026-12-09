@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 
-const API_URL = import.meta.env.VITE_API_URL || 'https://menu-ya-production.up.railway.app';
+const RAW_URL = import.meta.env.VITE_API_URL || 'https://menu-ya-production.up.railway.app';
+const API_URL = RAW_URL.replace(/\/api\/?$/, '');
 
 export default function AdminAprobaciones() {
   const [adminKey, setAdminKey] = useState(localStorage.getItem('menuya_admin_key') || '');
