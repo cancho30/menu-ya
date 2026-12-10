@@ -1,13 +1,41 @@
 <!doctype html>
-<html lang="en">
+<html lang="es">
   <head>
     <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
+    
+    <!-- Identidad y SEO de la Plataforma -->
+    <title>Menú Ya Huamanga • Menús del Día en Ayacucho</title>
+    <meta
+      name="description"
+      content="Encuentra, compara precios, ubica en el mapa y pide los menús del día en la zona urbana de Huamanga, Ayacucho."
+    />
+
+    <!-- Iconos y Configuración PWA (Instalación en Android, iOS y PC) -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>frontend</title>
+    <link rel="apple-touch-icon" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="theme-color" content="#ea580c" />
+
+    <!-- Soporte nativo pantalla completa en iPhone / iPad (Safari) -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Menú Ya" />
   </head>
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
+
+    <!-- Registro del Service Worker para habilitar descarga e instalación PWA -->
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker
+            .register('/sw.js')
+            .catch((err) => console.warn('Service Worker no registrado:', err));
+        });
+      }
+    </script>
   </body>
 </html>
