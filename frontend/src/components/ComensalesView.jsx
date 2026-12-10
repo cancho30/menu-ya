@@ -62,7 +62,7 @@ export default function ComensalesView({ menus = [], esDemo = false, onSolicitar
     accionEjecutar();
   };
 
-  // Capturar evento de instalación PWA cuando el cliente entra desde el QR
+  // Capturar evento de instalación PWA cuando el navegador lo disponga
   useEffect(() => {
     const manejarAntesDeInstalar = (e) => {
       e.preventDefault();
@@ -72,12 +72,19 @@ export default function ComensalesView({ menus = [], esDemo = false, onSolicitar
     return () => window.removeEventListener('beforeinstallprompt', manejarAntesDeInstalar);
   }, []);
 
+  // Instalar directamente si el navegador lo permite o mostrar instrucciones según dispositivo
   const instalarAppPWA = async () => {
-    if (!eventoInstalacionPWA) return;
-    eventoInstalacionPWA.prompt();
-    const { outcome } = await eventoInstalacionPWA.userChoice;
-    if (outcome === 'accepted') {
-      setEventoInstalacionPWA(null);
+    if (eventoInstalacionPWA) {
+      eventoInstalacionPWA.prompt();
+      const { outcome } = await eventoInstalacionPWA.userChoice;
+      if (outcome === 'accepted') setEventoInstalacionPWA(null);
+    } else {
+      alert(
+        'Para instalar Menú Ya como App:\n\n' +
+        '• En Android (Chrome): toca los 3 puntos (⋮) arriba a la derecha → "Instalar aplicación".\n' +
+        '• En iPhone (Safari): toca el botón Compartir (↑) → "Agregar a inicio".\n' +
+        '• En PC (Chrome): haz clic en el ícono de instalar en la barra de direcciones.'
+      );
     }
   };
 
@@ -167,22 +174,20 @@ export default function ComensalesView({ menus = [], esDemo = false, onSolicitar
 
   return (
     <div className="space-y-4 pb-12">
-      {/* Banner de Instalación Directa como App (PWA) desde QR en mesas */}
-      {eventoInstalacionPWA && (
-        <div className="bg-slate-900 text-white rounded-2xl p-3.5 flex items-center justify-between gap-3 shadow-md">
-          <div className="text-xs">
-            <p className="font-bold text-amber-400">📲 Instala Menú Ya en tu celular</p>
-            <p className="text-slate-300 text-[11px]">Accede directo a los menús del día y platos especiales de fin de semana.</p>
-          </div>
-          <button
-            type="button"
-            onClick={instalarAppPWA}
-            className="shrink-0 bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow transition"
-          >
-            Instalar App
-          </button>
+      {/* Banner de Instalación Directa como App (PWA) siempre visible */}
+      <div className="bg-slate-900 text-white rounded-2xl p-3.5 flex items-center justify-between gap-3 shadow-md">
+        <div className="text-xs">
+          <p className="font-bold text-amber-400">📲 Instala / Descarga Menú Ya en tu celular o PC</p>
+          <p className="text-slate-300 text-[11px]">Accede directo a los menús del día y platos especiales sin abrir el navegador.</p>
         </div>
-      )}
+        <button
+          type="button"
+          onClick={instalarAppPWA}
+          className="shrink-0 bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow transition"
+        >
+          Instalar App
+        </button>
+      </div>
 
       {/* Barra de búsqueda y filtros */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
