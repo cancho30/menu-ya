@@ -29,13 +29,15 @@ function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
   return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
 }
 
-export default function ComensalesView({ menus = [] }) {
+export default function ComensalesView({ menus = [], esDemo = false, onSolicitarRegistro }) {
   const [busqueda, setBusqueda] = useState('');
   const [zonaActiva, setZonaActiva] = useState('Todas');
   const [presupuestoIdx, setPresupuestoIdx] = useState(0);
   const [soloDisponibles, setSoloDisponibles] = useState(false);
   const [ubicacionUsuario, setUbicacionUsuario] = useState(null);
   const [eventoInstalacionPWA, setEventoInstalacionPWA] = useState(null);
+  const [mostrarAvisoRegistro, setMostrarAvisoRegistro] = useState(false);
+
   const [favoritos, setFavoritos] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem('menuya_favoritos') || '[]');
@@ -50,6 +52,15 @@ export default function ComensalesView({ menus = [] }) {
   const [modalidad, setModalidad] = useState('Para llevar');
   const [direccionEntrega, setDireccionEntrega] = useState('');
   const [metodoPago, setMetodoPago] = useState('Yape');
+
+  // Protector para acciones restringidas en Cuenta Demo
+  const verificarPermisoAccion = (accionEjecutar) => {
+    if (esDemo) {
+      setMostrarAvisoRegistro(true);
+      return;
+    }
+    accionEjecutar();
+  };
 
   // Capturar evento de instalación PWA cuando el cliente entra desde el QR
   useEffect(() => {
@@ -116,9 +127,11 @@ export default function ComensalesView({ menus = [] }) {
         return true;
       })
       .sort((a, b) => {
-        const favA = favoritos.includes(a.id) ? 0 : 1;
-        const favB = favoritos.includes(b.id) ? 0 : 1;
-        if (favA !== favB) return favA - favB;
+        if (!esDemo) {
+          const favA = favoritos.includes(a.id) ? 0 : 1;
+          const favB = favoritos.includes(b.id) ? 0 : 1;
+          if (favA !== favB) return favA - favB;
+        }
         if (Boolean(a.disponible) !== Boolean(b.disponible)) return a.disponible ? -1 : 1;
         if (Boolean(a.promocionado) !== Boolean(b.promocionado)) return a.promocionado ? -1 : 1;
         if (zonaActiva === 'Cerca de mí (GPS)' && a.distancia !== null && b.distancia !== null) {
@@ -126,10 +139,15 @@ export default function ComensalesView({ menus = [] }) {
         }
         return 0;
       });
-  }, [menus, busqueda, zonaActiva, presupuestoIdx, soloDisponibles, ubicacionUsuario, favoritos]);
+  }, [menus, busqueda, zonaActiva, presupuestoIdx, soloDisponibles, ubicacionUsuario, favoritos, esDemo]);
 
   const enviarPedidoWhatsApp = (e) => {
     e.preventDefault();
+    if (esDemo) {
+      setMenuSeleccionado(null);
+      setMostrarAvisoRegistro(true);
+      return;
+    }
     if (!menuSeleccionado) return;
     const total = (Number(menuSeleccionado.precio) * cantidad).toFixed(2);
     const extraDireccion = modalidad === 'Delivery' && direccionEntrega ? `\n• Dirección: ${direccionEntrega}` : '';
@@ -263,13 +281,19 @@ export default function ComensalesView({ menus = [] }) {
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      setMenuSeleccionado(dest);
-                      setCantidad(1);
-                    }}
-                    className="w-full py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-[11px] font-bold"
+                    onClick={() =>
+                      verificarPermisoAccion(() => {
+                        setMenuSeleccionado(dest);
+                        setCantidad(1);
+                      })
+                    }
+                    className={`w-full py-1.5 rounded-lg text-white text-[11px] font-bold transition ${
+                      esDemo
+                        ? 'bg-slate-700 hover:bg-slate-800'
+                        : 'bg-orange-600 hover:bg-orange-700'
+                    }`}
                   >
-                    Pedir rápido por WhatsApp
+                    {esDemo ? '🔒 Regístrate para pedir' : 'Pedir rápido por WhatsApp'}
                   </button>
                 </div>
               ))}
@@ -281,7 +305,7 @@ export default function ComensalesView({ menus = [] }) {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {menusFiltrados.map((menu) => {
           const disponible = Boolean(menu.disponible);
-          const esFav = favoritos.includes(menu.id);
+          const esFav = !esDemo && favoritos.includes(menu.id);
 
           return (
             <article
@@ -315,7 +339,8 @@ export default function ComensalesView({ menus = [] }) {
 
                   <button
                     type="button"
-                    onClick={() => toggleFavorito(menu.id)}
+                    title={esDemo ? 'Regístrate para guardar favoritos' : 'Guardar en favoritos'}
+                    onClick={() => verificarPermisoAccion(() => toggleFavorito(menu.id))}
                     className="absolute top-2 right-2 w-7 h-7 rounded-full bg-white/95 flex items-center justify-center text-sm shadow"
                   >
                     {esFav ? '❤️' : '🤍'}
@@ -370,15 +395,25 @@ export default function ComensalesView({ menus = [] }) {
                 <button
                   type="button"
                   disabled={!disponible}
-                  onClick={() => {
-                    setMenuSeleccionado(menu);
-                    setCantidad(1);
-                  }}
+                  onClick={() =>
+                    verificarPermisoAccion(() => {
+                      setMenuSeleccionado(menu);
+                      setCantidad(1);
+                    })
+                  }
                   className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-bold text-white transition ${
-                    disponible ? 'bg-emerald-600 hover:bg-emerald-700 shadow-sm' : 'bg-slate-300 cursor-not-allowed'
+                    !disponible
+                      ? 'bg-slate-300 cursor-not-allowed'
+                      : esDemo
+                        ? 'bg-slate-700 hover:bg-slate-800 shadow-sm'
+                        : 'bg-emerald-600 hover:bg-emerald-700 shadow-sm'
                   }`}
                 >
-                  {disponible ? 'Pedir por WhatsApp' : 'Agotado hoy'}
+                  {!disponible
+                    ? 'Agotado hoy'
+                    : esDemo
+                      ? '🔒 Regístrate para pedir'
+                      : 'Pedir por WhatsApp'}
                 </button>
               </div>
             </article>
@@ -386,8 +421,8 @@ export default function ComensalesView({ menus = [] }) {
         })}
       </div>
 
-      {/* Modal de Pedido por WhatsApp */}
-      {menuSeleccionado && (
+      {/* Modal de Pedido por WhatsApp (Solo usuarios registrados) */}
+      {menuSeleccionado && !esDemo && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-4">
           <form onSubmit={enviarPedidoWhatsApp} className="bg-white w-full max-w-md rounded-2xl p-5 space-y-4 shadow-xl">
             <div className="flex justify-between items-start">
@@ -485,6 +520,40 @@ export default function ComensalesView({ menus = [] }) {
               Enviar pedido por WhatsApp • S/ {(Number(menuSeleccionado.precio) * cantidad).toFixed(2)}
             </button>
           </form>
+        </div>
+      )}
+
+      {/* Modal de Restricción para Cuenta Demo */}
+      {mostrarAvisoRegistro && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl text-center space-y-4">
+            <div className="w-12 h-12 bg-amber-100 text-amber-600 rounded-full flex items-center justify-center mx-auto font-extrabold text-xl">
+              🔒
+            </div>
+            <h3 className="text-lg font-extrabold text-slate-900">Función exclusiva para usuarios registrados</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Estás usando la <strong>Cuenta Demo (Solo lectura)</strong>. Para realizar pedidos directos por WhatsApp o guardar restaurantes favoritos, crea tu cuenta de comensal <strong>100% gratis</strong>.
+            </p>
+            <div className="flex flex-col gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setMostrarAvisoRegistro(false);
+                  if (onSolicitarRegistro) onSolicitarRegistro();
+                }}
+                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl text-xs shadow transition"
+              >
+                Crear mi Cuenta Gratis Ahora
+              </button>
+              <button
+                type="button"
+                onClick={() => setMostrarAvisoRegistro(false)}
+                className="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2 rounded-xl text-xs transition"
+              >
+                Seguir explorando en Modo Demo
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -3,7 +3,7 @@ import ComensalesView from './components/ComensalesView';
 import AdminAprobaciones from './components/AdminAprobaciones';
 import {
   Utensils, PlusCircle, TrendingUp, Navigation, User, Store,
-  LogOut, CheckCircle2, CreditCard, ShieldCheck, Clock
+  LogOut, CheckCircle2, CreditCard, ShieldCheck, Clock, ArrowRight, Lock
 } from 'lucide-react';
 import L from 'leaflet';
 
@@ -81,7 +81,6 @@ function calcularDistanciaKm(lat1, lon1, lat2, lon2) {
 }
 
 export default function App() {
-  // Si la URL termina en /admin, renderiza el panel móvil de aprobaciones
   if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
     return <AdminAprobaciones />;
   }
@@ -125,6 +124,29 @@ export default function App() {
   const mapRef = useRef(null);
   const mapInstance = useRef(null);
   const markersLayer = useRef(null);
+
+  // Acceso en Modo Demo (Solo exploración, sin permisos para pedir ni guardar favoritos)
+  const ingresarComoComensalDemo = () => {
+    const comensalDemo = {
+      id: 0,
+      nombre: 'Comensal Demo (Solo Vista)',
+      email: 'demo@menuya.pe',
+      rol: 'cliente',
+      suscripcion_pagada: false,
+      es_demo: true
+    };
+    localStorage.setItem('menuya_usuario', JSON.stringify(comensalDemo));
+    setUsuario(comensalDemo);
+  };
+
+  // Redirige desde Modo Demo hacia el formulario de registro gratuito de Cliente
+  const irARegistroCliente = () => {
+    localStorage.removeItem('menuya_usuario');
+    setUsuario(null);
+    setModoAuth('registro');
+    setNodoSeleccionado('cliente');
+    setAuthError('');
+  };
 
   useEffect(() => {
     if (usuario) {
@@ -215,7 +237,7 @@ export default function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             ...authForm,
-            codigo_seguridad_yape: authForm.codigo_operacion.trim(),
+            codigo_seguridad_yape: nodoSeleccionado === 'restaurante' ? authForm.codigo_operacion.trim() : null,
             rol: nodoSeleccionado
           })
         });
@@ -259,16 +281,7 @@ export default function App() {
         localStorage.setItem('menuya_usuario', JSON.stringify(data.usuario));
         setUsuario(data.usuario);
       } catch {
-        const rolDemo = authForm.email.includes('restaurante') ? 'restaurante' : 'cliente';
-        const userDemo = {
-          id: 1,
-          nombre: rolDemo === 'restaurante' ? 'Restaurante Demo' : 'Cliente Huamanga',
-          email: authForm.email,
-          rol: rolDemo,
-          suscripcion_pagada: true
-        };
-        localStorage.setItem('menuya_usuario', JSON.stringify(userDemo));
-        setUsuario(userDemo);
+        setAuthError('No se pudo verificar tus credenciales. Intenta nuevamente.');
       } finally {
         setEnviandoAuth(false);
       }
@@ -330,7 +343,7 @@ export default function App() {
     setVista('comensal');
   };
 
-  // ==================== PANTALLA 1: INICIO / REGISTRO CON 2 NODOS ====================
+  // ==================== PANTALLA 1: ACCESO DEMO LIMITADO + REGISTRO COMPLETO ====================
   if (!usuario) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-orange-50 via-white to-amber-50 flex flex-col justify-center p-4">
@@ -347,12 +360,34 @@ export default function App() {
               Conectamos a comensales de la zona urbana de Huamanga con restaurantes locales que publican su oferta diaria actualizada.
             </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+            {/* VISTA PREVIA EN MODO DEMO (CON RESTRICCIÓN DE PEDIDOS) */}
+            <div className="bg-emerald-600 text-white p-4 rounded-2xl shadow-md space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide bg-emerald-700 px-2.5 py-0.5 rounded-full">
+                  <User className="w-3.5 h-3.5" /> Explorar Catálogo
+                </span>
+                <span className="text-[11px] font-bold bg-amber-300 text-slate-900 px-2 py-0.5 rounded">
+                  MODO DEMO • SOLO LECTURA
+                </span>
+              </div>
+              <p className="text-xs text-emerald-50">
+                Revisa precios, platos y mapa sin registrarte. <strong>Para realizar pedidos por WhatsApp o guardar favoritos debes crear tu cuenta gratis.</strong>
+              </p>
+              <button
+                type="button"
+                onClick={ingresarComoComensalDemo}
+                className="w-full bg-white hover:bg-emerald-50 text-emerald-800 font-extrabold py-2.5 px-4 rounded-xl shadow-sm transition text-sm flex items-center justify-center gap-2"
+              >
+                Explorar Menús (Cuenta Demo) <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm">
                 <div className="flex items-center gap-2 font-bold text-slate-800 text-sm mb-1">
                   <User className="w-4 h-4 text-emerald-600" /> Nodo Comensal
                 </div>
-                <p className="text-xs text-slate-500">Registro e ingreso <strong>100% gratuito</strong>. Consulta precios, mapa y contacto directo.</p>
+                <p className="text-xs text-slate-500">Registro <strong>100% gratuito</strong>. Desbloquea pedidos por WhatsApp y favoritos.</p>
               </div>
               <div className="bg-white p-3.5 rounded-xl border border-amber-300 shadow-sm">
                 <div className="flex items-center gap-2 font-bold text-slate-800 text-sm mb-1">
@@ -437,7 +472,7 @@ export default function App() {
                           <span className="text-[10px] font-bold bg-emerald-200 text-emerald-900 px-1.5 py-0.5 rounded">GRATIS</span>
                         </div>
                         <div className="text-xs font-bold text-slate-900">Soy Cliente</div>
-                        <div className="text-[11px] text-slate-500">Buscar y comparar menús</div>
+                        <div className="text-[11px] text-slate-500">Pedir y guardar favoritos</div>
                       </button>
 
                       <button
@@ -485,7 +520,9 @@ export default function App() {
 
                   {modoAuth === 'registro' && nodoSeleccionado === 'restaurante' && (
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">WhatsApp del Restaurante (para confirmación) *</label>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        WhatsApp del Restaurante (para confirmación) *
+                      </label>
                       <input
                         type="tel"
                         required
@@ -522,7 +559,6 @@ export default function App() {
                     />
                   </div>
 
-                  {/* MÓDULO DE COBRO PREVIO OBLIGATORIO PARA NODO RESTAURANTE (S/ 50.00) */}
                   {modoAuth === 'registro' && nodoSeleccionado === 'restaurante' && (
                     <div className="p-4 bg-gradient-to-br from-purple-50 via-amber-50 to-orange-50 border border-amber-300 rounded-xl space-y-3 shadow-inner">
                       <div className="flex items-center justify-between border-b border-amber-200/80 pb-2">
@@ -602,15 +638,21 @@ export default function App() {
                     {enviandoAuth
                       ? 'Procesando...'
                       : modoAuth === 'login'
-                        ? 'Ingresar a Menú Ya'
+                        ? 'Iniciar Sesión'
                         : nodoSeleccionado === 'restaurante'
                           ? 'Enviar Comprobante Yape y Registrarme'
                           : 'Registrarme Gratis e Ingresar'}
                   </button>
                 </form>
 
-                <div className="mt-4 pt-3 border-t border-slate-100 text-[11px] text-slate-400 text-center">
-                  Demo rápida: <strong>cliente@menuya.pe</strong> o <strong>restaurante@menuya.pe</strong> (Clave: 123456)
+                <div className="mt-4 pt-3 border-t border-slate-100 text-[11px] text-slate-500 text-center">
+                  <button
+                    type="button"
+                    onClick={ingresarComoComensalDemo}
+                    className="text-emerald-700 font-bold hover:underline"
+                  >
+                    Ver menús sin registrarme (Cuenta Demo con acceso limitado) →
+                  </button>
                 </div>
               </>
             )}
@@ -634,12 +676,23 @@ export default function App() {
             <div>
               <h1 className="text-lg font-bold leading-none">Menú Ya</h1>
               <span className="text-[11px] text-orange-100">
-                Hola, {usuario.nombre} ({usuario.rol === 'restaurante' ? 'Restaurante Suscrito' : 'Comensal'})
+                {usuario.es_demo
+                  ? 'Modo Demo (Solo lectura • Regístrate gratis para pedir)'
+                  : `Hola, ${usuario.nombre} (${usuario.rol === 'restaurante' ? 'Restaurante Suscrito' : 'Comensal Verificado'})`}
               </span>
             </div>
           </div>
 
           <div className="flex items-center gap-2 text-xs font-semibold">
+            {usuario.es_demo && (
+              <button
+                onClick={irARegistroCliente}
+                className="bg-emerald-500 hover:bg-emerald-600 text-white px-3 py-1.5 rounded-lg shadow transition"
+              >
+                Registrarme Gratis
+              </button>
+            )}
+
             {usuario.rol === 'restaurante' && (
               <>
                 <button
@@ -659,10 +712,10 @@ export default function App() {
 
             <button
               onClick={cerrarSesion}
-              title="Cerrar sesión"
+              title="Salir"
               className="bg-slate-900/30 hover:bg-slate-900/50 text-white px-2.5 py-1.5 rounded-lg flex items-center gap-1"
             >
-              <LogOut className="w-3.5 h-3.5" /> Salir
+              <LogOut className="w-3.5 h-3.5" /> {usuario.es_demo ? 'Salir Demo' : 'Salir'}
             </button>
           </div>
         </div>
@@ -671,10 +724,30 @@ export default function App() {
       <main className="max-w-5xl mx-auto p-4">
         {vista === 'comensal' ? (
           <div className="space-y-4">
+            {/* AVISO DE RESTRICCIÓN CUANDO SE USA LA CUENTA DEMO */}
+            {usuario.es_demo && (
+              <div className="bg-amber-50 border border-amber-300 p-3.5 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+                <div className="flex items-start gap-2.5 text-amber-950">
+                  <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <strong className="block text-sm">Estás navegando en Modo Demo (Solo lectura)</strong>
+                    <span>Puedes explorar precios, platos y el mapa en tiempo real, pero para <strong>realizar pedidos por WhatsApp o guardar favoritos</strong> necesitas crear tu cuenta gratuita.</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={irARegistroCliente}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3.5 py-2 rounded-xl shrink-0 transition"
+                >
+                  Crear Cuenta Gratis
+                </button>
+              </div>
+            )}
+
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
               <div>
                 <h2 className="font-bold text-slate-900">¿Qué vas a almorzar hoy en Huamanga?</h2>
-                <p className="text-xs text-slate-500">Acceso gratuito para comensales • Filtra por zona, precio y pide directo por WhatsApp.</p>
+                <p className="text-xs text-slate-500">Filtra por zona, precio y verifica disponibilidad en tiempo real.</p>
               </div>
               <button onClick={centrarMapaEnGps} className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium px-3 py-2 rounded-xl flex items-center gap-1.5">
                 <Navigation className="w-3.5 h-3.5" /> Centrar mapa en mi GPS
@@ -685,7 +758,11 @@ export default function App() {
               <div ref={mapRef} className="h-60 w-full rounded-xl z-0" />
             </div>
 
-            <ComensalesView menus={menusConDistancia} />
+            <ComensalesView
+              menus={menusConDistancia}
+              esDemo={Boolean(usuario.es_demo)}
+              onSolicitarRegistro={irARegistroCliente}
+            />
           </div>
         ) : (
           /* ==================== PANEL EXCLUSIVO NODO RESTAURANTE ==================== */
@@ -700,7 +777,6 @@ export default function App() {
               <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
             </div>
 
-            {/* CONTROL RÁPIDO DE STOCK EN VIVO (DISPONIBLE / AGOTADO) */}
             {menus.filter(m => m.nombre === formMenu.nombre).length > 0 && (
               <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm space-y-2.5">
                 <h3 className="text-sm font-bold text-slate-900">Control en vivo de tus menús publicados</h3>
@@ -738,7 +814,6 @@ export default function App() {
               </div>
             )}
 
-            {/* FORMULARIO MODO RÁPIDO 30 SEGUNDOS */}
             <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                 <h2 className="text-lg font-bold text-slate-900">Publicar Menú del Día</h2>
@@ -800,7 +875,6 @@ export default function App() {
               </form>
             </div>
 
-            {/* KIT QR PARA MESAS DEL RESTAURANTE (INSTALACIÓN PWA) */}
             <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col sm:flex-row items-center gap-4">
               <img
                 src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent('https://menu-ya-eta.vercel.app')}`}
